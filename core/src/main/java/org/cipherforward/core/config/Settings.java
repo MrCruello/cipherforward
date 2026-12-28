@@ -35,7 +35,8 @@ public final class Settings {
 
     public String destination = "";
     public String outerSubject = "Encrypted message";
-    public MailFormat format = MailFormat.A;
+    /** C by default, because every OpenPGP program of recent years can read it. */
+    public MailFormat format = MailFormat.C;
     public boolean requirePostQuantum;
     public boolean attachOriginal;
 

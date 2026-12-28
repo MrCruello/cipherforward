@@ -60,6 +60,18 @@ public final class Profile {
         }
     }
 
+    /** Whether the setup has been completed. A key or password that cannot be read has to be entered again. */
+    public boolean configured() throws IOException {
+        if (!settings().problems().isEmpty()) {
+            return false;
+        }
+        try {
+            return key() != null && !loadSecret("imap").isEmpty();
+        } catch (IOException | KeyProblemException e) {
+            return false;
+        }
+    }
+
     /** Whether forwarding should be running, also after a restart. */
     public synchronized boolean enabled() throws IOException {
         return Boolean.parseBoolean(read().getProperty("app.enabled"));

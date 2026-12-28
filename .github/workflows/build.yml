@@ -41,6 +41,7 @@ jobs:
         env: { ANDROID_HOME: '' }
       - name: Check that the packaged program starts with its own runtime
         shell: bash
+        timeout-minutes: 2
         run: desktop/build/windows-jre/bin/java -jar desktop/build/dist/cipherforward.jar --help
       - name: Installer
         shell: bash

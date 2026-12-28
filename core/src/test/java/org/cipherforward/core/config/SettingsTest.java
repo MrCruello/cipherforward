@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.Properties;
 
 import org.cipherforward.core.TestData;
+import org.cipherforward.core.mime.MailFormat;
 import org.junit.jupiter.api.Test;
 
 class SettingsTest {
@@ -20,9 +21,18 @@ class SettingsTest {
     }
 
     @Test
+    void settingsFromVersion1UseTheWidelySupportedFormat() {
+        Properties old = TestData.settings().toProperties();
+        old.remove("forward.format");
+        assertEquals(MailFormat.C, Settings.fromProperties(old).format);
+        old.setProperty("forward.format", "B");
+        assertEquals("B", Settings.fromProperties(old).toProperties().getProperty("forward.format"));
+    }
+
+    @Test
     void typosInSecurityOptionsAreErrorsNotDefaults() {
         for (String[] kv : new String[][] {{"forward.require-post-quantum", "yes"}, {"imap.security", "none"},
-            {"imap.port", "x"}}) {
+            {"imap.port", "x"}, {"forward.format", "D"}}) {
             Properties p = new Properties();
             p.setProperty(kv[0], kv[1]);
             assertThrows(IllegalArgumentException.class, () -> Settings.fromProperties(p), kv[0]);

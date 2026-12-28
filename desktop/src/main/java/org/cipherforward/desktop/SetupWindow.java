@@ -4,22 +4,21 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -49,15 +48,20 @@ import org.cipherforward.core.pgp.RecipientKey;
 import org.cipherforward.core.pgp.RecipientKey.Owner;
 
 /**
- * Setup, one question per page: which mailbox, where to, and which test message the recipient can read. Reads the
- * stored settings to save typing but changes nothing.
+ * Setup, one question per page: which mailbox, where to, which test message the recipient can read, and start.
+ * Nothing is stored before the last page.
  */
 final class SetupWindow {
-    private static final Color BUSY = new Color(0x8A5A00);
-    private static final Color BAD = new Color(0xB3261E);
-    private static final String[] PAGES = {"mailbox", "destination", "formats", "result"};
+    private static final int MAILBOX = 0;
+    private static final int DESTINATION = 1;
+    private static final int FORMATS = 2;
+    private static final int START = 3;
 
+    private final Profile profile;
+    private final Consumer<Boolean> whenClosed;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "setup"));
+    private boolean closed;
+
     private final JFrame frame = new JFrame("CipherForward setup");
     private final CardLayout cards = new CardLayout();
     private final JPanel pages = new JPanel(cards);
@@ -68,146 +72,87 @@ final class SetupWindow {
 
     private final JTextField email = new JTextField(30);
     private final JPasswordField password = new JPasswordField(30);
-    private final JLabel advice = text(" ");
+    private final JLabel advice = Ui.text(" ");
     private final JTextField imapHost = new JTextField(20);
     private final JTextField imapPort = new JTextField(5);
     private final JComboBox<Security> imapSecurity = new JComboBox<>(Security.values());
     private final JTextField smtpHost = new JTextField(20);
     private final JTextField smtpPort = new JTextField(5);
     private final JComboBox<Security> smtpSecurity = new JComboBox<>(Security.values());
+    private final JCheckBox special = new JCheckBox("My server needs special settings");
+    private final Ui.Form specialForm = new Ui.Form();
+    private final JTextField imapUser = new JTextField(30);
+    private final JTextField smtpUser = new JTextField(30);
+    private final JPasswordField smtpPassword = new JPasswordField(30);
+    private final JTextField caFile = new JTextField(30);
 
     private final JTextField destination = new JTextField(30);
-    private final JTextArea keyInfo = area(8);
-    private final JLabel keyWarning = text(" ");
+    private final JTextArea keyInfo = Ui.readOnly(8, "Key details");
+    private final JLabel keyWarning = Ui.text(" ");
 
     private final JButton send = new JButton("Send three test messages");
     private final List<JCheckBox> readable = new ArrayList<>();
     private final JCheckBox none = new JCheckBox("I can't read any of them");
-    private final JTextArea result = area(12);
+    private final JTextArea summary = Ui.readOnly(17, "Summary");
 
     private final Settings settings;
-    private final String installId;
     private Credentials credentials;
     private RecipientKey key;
-    private boolean sent;
+    /** Destination and key that are already in use, that test messages were sent to, and that the ticks belong to. */
+    private String storedTarget = "";
+    private String sentTarget = "";
+    private String tickedTarget = "";
 
-    SetupWindow(Profile profile) throws IOException {
-        settings = profile.settings();
-        installId = profile.state().installId();
+    /** @param whenClosed told whether the setup was completed and stored */
+    SetupWindow(Profile profile, Consumer<Boolean> whenClosed) throws IOException {
+        this.profile = profile;
+        this.whenClosed = whenClosed;
+        this.settings = profile.settings();
         for (MailFormat f : MailFormat.values()) {
             readable.add(new JCheckBox("I can read Test " + f));
         }
-        pages.add(mailboxPage(), PAGES[0]);
-        pages.add(destinationPage(), PAGES[1]);
-        pages.add(formatsPage(), PAGES[2]);
-        pages.add(resultPage(), PAGES[3]);
-        prefill(profile);
+        pages.add(mailboxPage(), "0");
+        pages.add(destinationPage(), "1");
+        pages.add(formatsPage(), "2");
+        pages.add(new Ui.Form().title("4. Ready to start").wide(new JScrollPane(summary), 6).scrolling(), "3");
+        prefill();
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
-        buttons.add(back);
-        buttons.add(next);
+        JButton cancel = new JButton("Cancel");
+        cancel.addActionListener(e -> close(false));
         back.addActionListener(e -> show(page - 1));
         next.addActionListener(e -> advance());
-        JPanel footer = new JPanel(new BorderLayout(12, 0));
-        footer.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(0xCCCCCC)),
-            BorderFactory.createEmptyBorder(10, 20, 10, 12)));
-        footer.add(message, BorderLayout.CENTER);
-        footer.add(buttons, BorderLayout.EAST);
         frame.add(pages, BorderLayout.CENTER);
-        frame.add(footer, BorderLayout.SOUTH);
+        frame.add(Ui.footer(message, cancel, back, next), BorderLayout.SOUTH);
         frame.getRootPane().setDefaultButton(next);
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(new Dimension(720, 560));
+        frame.setIconImage(MainWindow.icon(64));
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                close(false);
+            }
+        });
+        frame.setSize(new Dimension(740, 600));
         frame.setLocationRelativeTo(null);
-        show(0);
+        show(MAILBOX);
     }
 
     void open() {
         frame.setVisible(true);
+        frame.setExtendedState(JFrame.NORMAL);
+        frame.toFront();
+    }
+
+    void close(boolean completed) {
+        if (!closed) {
+            closed = true;
+            worker.shutdown();
+            frame.dispose();
+            whenClosed.accept(completed);
+        }
     }
 
     // ---- Pages
-
-    private static JTextArea area(int rows) {
-        JTextArea a = new JTextArea(rows, 50);
-        a.setEditable(false);
-        a.setLineWrap(true);
-        a.setWrapStyleWord(true);
-        a.setMargin(new Insets(8, 8, 8, 8));
-        return a;
-    }
-
-    /** A label that wraps. */
-    private static JLabel text(String s) {
-        JLabel l = new JLabel();
-        set(l, s);
-        return l;
-    }
-
-    private static void set(JLabel l, String s) {
-        String escaped = s.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br>");
-        l.setText("<html><body style='width:480px'>" + escaped + "</body></html>");
-    }
-
-    private static final class Page extends JPanel {
-        private int row;
-
-        Page(String title) {
-            super(new GridBagLayout());
-            setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
-            JLabel l = new JLabel(title);
-            l.setFont(l.getFont().deriveFont(Font.BOLD, l.getFont().getSize2D() + 5));
-            wide(l, 0);
-        }
-
-        Page wide(JComponent c, int gap) {
-            GridBagConstraints g = new GridBagConstraints();
-            g.gridy = row++;
-            g.gridwidth = 2;
-            g.weightx = 1;
-            g.fill = GridBagConstraints.HORIZONTAL;
-            g.insets = new Insets(gap, 0, 4, 0);
-            add(c, g);
-            return this;
-        }
-
-        Page field(String label, JComponent c, JComponent labelled) {
-            JLabel l = new JLabel(label);
-            l.setLabelFor(labelled);
-            // Fractional display scaling can make text slightly wider than measured.
-            l.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 6));
-            GridBagConstraints g = new GridBagConstraints();
-            g.gridy = row++;
-            g.anchor = GridBagConstraints.LINE_START;
-            g.insets = new Insets(4, 0, 4, 14);
-            add(l, g);
-            g.gridx = 1;
-            g.weightx = 1;
-            g.fill = GridBagConstraints.HORIZONTAL;
-            g.insets = new Insets(4, 0, 4, 0);
-            add(c, g);
-            return this;
-        }
-
-        /** Keeps the content at the top. */
-        JPanel done() {
-            JPanel p = new JPanel(new BorderLayout());
-            p.add(this, BorderLayout.NORTH);
-            return p;
-        }
-    }
-
-    private static JPanel line(JComponent... parts) {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
-        for (JComponent c : parts) {
-            if (p.getComponentCount() > 0) {
-                p.add(javax.swing.Box.createHorizontalStrut(8));
-            }
-            p.add(c);
-        }
-        return p;
-    }
 
     private JComponent mailboxPage() {
         email.addFocusListener(new FocusAdapter() {
@@ -216,14 +161,30 @@ final class SetupWindow {
                 fillServers();
             }
         });
-        return new Page("1. Which mailbox should be forwarded?")
-            .field("Email address", email, email)
-            .field("Password or app password", password, password)
+        Ui.name(imapPort, "Incoming port");
+        Ui.name(imapSecurity, "Incoming security");
+        Ui.name(smtpPort, "Outgoing port");
+        Ui.name(smtpSecurity, "Outgoing security");
+        imapUser.putClientProperty("JTextField.placeholderText", "Same as the email address");
+        smtpUser.putClientProperty("JTextField.placeholderText", "Same as incoming");
+        smtpPassword.putClientProperty("JTextField.placeholderText", "Same as incoming");
+        specialForm.setBorder(null);
+        specialForm.row("User name, incoming", imapUser)
+            .row("User name, outgoing", smtpUser)
+            .row("Password, outgoing", smtpPassword)
+            .row("Extra CA certificate (PEM file)", caFile);
+        special.addActionListener(e -> specialForm.setVisible(special.isSelected()));
+        return new Ui.Form()
+            .title("1. Which mailbox should be forwarded?")
+            .row("Email address", email)
+            .row("Password or app password", password)
             .wide(advice, 2)
-            .wide(text("These are filled in for common providers:"), 10)
-            .field("Incoming server (IMAP)", line(imapHost, imapPort, imapSecurity), imapHost)
-            .field("Outgoing server (SMTP)", line(smtpHost, smtpPort, smtpSecurity), smtpHost)
-            .done();
+            .wide(new JLabel("Filled in for common providers:"), 10)
+            .row("Incoming server (IMAP)", Ui.line(imapHost, imapPort, imapSecurity), imapHost)
+            .row("Outgoing server (SMTP)", Ui.line(smtpHost, smtpPort, smtpSecurity), smtpHost)
+            .wide(special, 6)
+            .wide(specialForm, 0)
+            .scrolling();
     }
 
     private JComponent destinationPage() {
@@ -237,54 +198,59 @@ final class SetupWindow {
                 showKey();
             }
         });
-        keyWarning.setForeground(BAD);
-        return new Page("2. Where should it go?")
-            .field("Forward to", destination, destination)
-            .wide(text("Public key of that address. In Proton Mail on the web: Settings, All settings, Encryption and "
-                + "keys. Under \"Email encryption keys\", choose this address, then Export and Public key."), 10)
-            .wide(line(file, paste), 4)
+        keyWarning.setForeground(Ui.BAD);
+        return new Ui.Form()
+            .title("2. Where should it go?")
+            .row("Forward to", destination)
+            .wide(Ui.text("Public key of that address. In Proton Mail on the web: Settings, All settings, Encryption "
+                + "and keys. Under \"Email encryption keys\", choose this address, then Export and Public key."), 10)
+            .wide(Ui.line(file, paste), 4)
             .wide(new JScrollPane(keyInfo), 6)
             .wide(keyWarning, 4)
-            .done();
+            .scrolling();
     }
 
     private JComponent formatsPage() {
         send.addActionListener(e -> sendTests());
-        Page p = new Page("3. Which messages can you read?")
-            .wide(text("Mail services differ in what they can decrypt. This sends three harmless messages, called "
+        Ui.Form p = new Ui.Form()
+            .title("3. Which messages can you read?")
+            .wide(Ui.text("Mail services differ in what they can decrypt. This sends three harmless messages, called "
                 + "Test A, Test B and Test C, each encrypted to the same key but built differently."), 6)
-            .wide(line(send), 6)
-            .wide(text("Then open them in the destination mailbox (look in Spam too) and tick each one that shows the "
-                + "sentence \"You can read this\". If you see BEGIN PGP MESSAGE, it is not readable."), 14);
+            .wide(Ui.line(send), 6)
+            .wide(Ui.text("Then open them in the destination mailbox (look in Spam too) and tick each one that shows "
+                + "the sentence \"You can read this\". If you see BEGIN PGP MESSAGE, it is not readable."), 14);
         for (JCheckBox c : readable) {
             p.wide(c, 2);
             c.addActionListener(e -> none.setSelected(false));
         }
         none.addActionListener(e -> readable.forEach(c -> c.setSelected(false)));
-        return p.wide(none, 2).done();
-    }
-
-    private JComponent resultPage() {
-        return new Page("Result").wide(new JScrollPane(result), 6).done();
+        return p.wide(none, 2).scrolling();
     }
 
     // ---- Moving between pages
 
     private void show(int target) {
         page = target;
-        cards.show(pages, PAGES[page]);
-        back.setEnabled(page > 0);
-        next.setText(page == 3 ? "Close" : page == 2 ? "Finish" : "Continue");
+        cards.show(pages, String.valueOf(page));
+        next.setText(page == START ? "Start forwarding" : "Continue");
         working(null);
-        status(" ", BUSY);
+        status(" ", Ui.BUSY);
+        if (page == FORMATS && !target().equals(tickedTarget)) {
+            tickedTarget = target();
+            none.setSelected(false);
+            for (int i = 0; i < readable.size(); i++) {
+                readable.get(i).setSelected(target().equals(storedTarget)
+                    && settings.format == MailFormat.values()[i]);
+            }
+        }
     }
 
     private void advance() {
         switch (page) {
-            case 0: checkMailbox(); break;
-            case 1: checkDestination(); break;
-            case 2: finish(); break;
-            default: System.exit(0);
+            case MAILBOX: checkMailbox(); break;
+            case DESTINATION: checkDestination(); break;
+            case FORMATS: checkFormats(); break;
+            default: finish();
         }
     }
 
@@ -297,9 +263,9 @@ final class SetupWindow {
     private void working(String what) {
         next.setEnabled(what == null);
         send.setEnabled(what == null);
-        back.setEnabled(what == null && page > 0);
+        back.setEnabled(what == null && page > MAILBOX);
         if (what != null) {
-            status(what, BUSY);
+            status(what, Ui.BUSY);
         }
     }
 
@@ -318,8 +284,11 @@ final class SetupWindow {
             }
             String p = problem;
             SwingUtilities.invokeLater(() -> {
+                if (closed) {
+                    return;
+                }
                 working(null);
-                status(" ", BUSY);
+                status(" ", Ui.BUSY);
                 if (p == null) {
                     whenDone.run();
                 } else {
@@ -330,21 +299,34 @@ final class SetupWindow {
     }
 
     private void error(String s) {
-        JOptionPane.showMessageDialog(frame, s, "CipherForward", JOptionPane.WARNING_MESSAGE);
+        Ui.warn(frame, s);
     }
 
     // ---- 1. Mailbox
 
-    private void prefill(Profile profile) {
+    private void prefill() {
         email.setText(settings.fromAddress);
         showServers(settings);
+        imapUser.setText(settings.imapUser.equals(settings.fromAddress) ? "" : settings.imapUser);
+        smtpUser.setText(settings.smtpUser);
+        caFile.setText(settings.caFile);
         destination.setText(settings.destination);
         try {
             password.setText(profile.loadSecret("imap"));
-            credentials = profile.credentials();
+            smtpPassword.setText(profile.loadSecret("smtp"));
+        } catch (IOException e) {
+            // Then the user enters them again.
+        }
+        try {
             key = profile.key();
         } catch (IOException | ForwardException e) {
-            // Then the user enters it again.
+            // Likewise.
+        }
+        special.setSelected(!imapUser.getText().isEmpty() || !smtpUser.getText().isEmpty()
+            || smtpPassword.getPassword().length > 0 || !caFile.getText().isEmpty());
+        specialForm.setVisible(special.isSelected());
+        if (key != null) {
+            storedTarget = target();
         }
         showKey();
     }
@@ -361,7 +343,7 @@ final class SetupWindow {
     private void fillServers() {
         Settings s = new Settings();
         String hint = email.getText().contains("@") ? ProviderPresets.apply(email.getText(), s) : null;
-        set(advice, hint == null ? " " : hint);
+        Ui.text(advice, hint == null ? " " : hint);
         if (!s.imapHost.isEmpty() && imapHost.getText().trim().isEmpty()) {
             showServers(s);
         }
@@ -375,30 +357,34 @@ final class SetupWindow {
         }
     }
 
+    /** A field of the special settings; hidden ones do not count. */
+    private String special(JTextField f) {
+        return special.isSelected() ? f.getText().trim() : "";
+    }
+
+    private String smtpSecret() {
+        return special.isSelected() ? new String(smtpPassword.getPassword()) : "";
+    }
+
     private void checkMailbox() {
         fillServers();
-        String address = email.getText().trim();
         String secret = new String(password.getPassword());
-        if (!address.contains("@") || secret.isEmpty()) {
+        settings.fromAddress = email.getText().trim();
+        if (!settings.fromAddress.contains("@") || secret.isEmpty()) {
             error("Enter the email address and its password.");
             return;
         }
-        // Keep separate user names and passwords that were set up earlier for the same mailbox.
-        boolean same = address.equals(settings.fromAddress) && !settings.imapUser.isEmpty();
-        if (!same) {
-            settings.imapUser = address;
-            settings.smtpUser = "";
-            settings.fromAddress = address;
-        }
-        if (!same || credentials == null || !secret.equals(credentials.imapPassword)) {
-            credentials = new Credentials(secret, "");
-        }
+        String user = special(imapUser);
+        settings.imapUser = user.isEmpty() ? settings.fromAddress : user;
+        settings.smtpUser = special(smtpUser);
+        settings.caFile = special(caFile);
         settings.imapHost = imapHost.getText().trim();
         settings.imapPort = port(imapPort);
         settings.imapSecurity = (Security) imapSecurity.getSelectedItem();
         settings.smtpHost = smtpHost.getText().trim();
         settings.smtpPort = port(smtpPort);
         settings.smtpSecurity = (Security) smtpSecurity.getSelectedItem();
+        credentials = new Credentials(secret, smtpSecret());
         // Only the mailbox is complete at this point.
         Settings probe = Settings.fromProperties(settings.toProperties());
         probe.destination = "someone@example.org";
@@ -412,7 +398,7 @@ final class SetupWindow {
                 in.connect();
                 out.connect();
             }
-        }, () -> show(1));
+        }, () -> show(DESTINATION));
     }
 
     // ---- 2. Destination
@@ -427,7 +413,7 @@ final class SetupWindow {
                 }
                 use(Files.readAllBytes(f.toPath()));
             } catch (IOException e) {
-                error(e.getMessage());
+                error("The file could not be read: " + e.getMessage());
             }
         }
     }
@@ -437,7 +423,7 @@ final class SetupWindow {
         area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         if (JOptionPane.showConfirmDialog(frame, new JScrollPane(area), "Paste the public key",
             JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            use(area.getText().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            use(area.getText().getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -457,8 +443,12 @@ final class SetupWindow {
         keyInfo.setCaretPosition(0);
         String to = destination.getText().trim();
         boolean other = key != null && !to.isEmpty() && key.ownerIs(to) == Owner.OTHER_ADDRESS;
-        set(keyWarning, other ? "This key is for " + String.join(", ", key.userIds()) + ", not for " + to
+        Ui.text(keyWarning, other ? "This key is for " + String.join(", ", key.userIds()) + ", not for " + to
             + ". Mail encrypted with it is probably unreadable there." : " ");
+    }
+
+    private String target() {
+        return key == null ? "" : key.fingerprint() + " " + destination.getText().trim();
     }
 
     private void checkDestination() {
@@ -478,65 +468,70 @@ final class SetupWindow {
             error(e.getMessage());
             return;
         }
-        if (key.ownerIs(settings.destination) == Owner.OTHER_ADDRESS) {
-            Object[] options = {"Choose another key", "Use it anyway"};
-            int answer = JOptionPane.showOptionDialog(frame, "The key does not name " + settings.destination + ".\n"
-                + "Unless you know that it belongs there, the messages will be unreadable.", "Wrong key?",
-                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
-            if (answer != 1) {
-                return;
-            }
+        if (key.ownerIs(settings.destination) != Owner.OTHER_ADDRESS
+            || Ui.second(frame, "The key does not name " + settings.destination + ".\nUnless you know that it "
+                + "belongs there, the messages will be unreadable.", "Choose another key", "Use it anyway")) {
+            show(FORMATS);
         }
-        show(2);
     }
 
     // ---- 3. Formats
 
     private void sendTests() {
+        String target = target();
         run("Sending...", () -> {
-            PgpMimeBuilder builder = new PgpMimeBuilder(settings, key, installId);
+            PgpMimeBuilder builder = new PgpMimeBuilder(settings, key, profile.state().installId());
             try (SmtpMailSender out = new SmtpMailSender(settings, credentials)) {
                 for (MailFormat f : MailFormat.values()) {
                     out.send(builder.formatTest(f));
                 }
             }
         }, () -> {
-            sent = true;
-            status("Sent to " + settings.destination + ". They can take a few minutes.", BUSY);
+            sentTarget = target;
+            status("Sent to " + settings.destination + ". They can take a few minutes.", Ui.GOOD);
         });
     }
 
-    private void finish() {
-        List<String> yes = new ArrayList<>();
-        for (int i = 0; i < readable.size(); i++) {
-            if (readable.get(i).isSelected()) {
-                yes.add(MailFormat.values()[i].name());
+    private void checkFormats() {
+        MailFormat best = null;
+        for (MailFormat f : MailFormat.values()) {
+            if (best == null && readable.get(f.ordinal()).isSelected()) {
+                best = f;
             }
         }
-        if (!sent) {
+        if (!target().equals(sentTarget) && !target().equals(storedTarget)) {
             error("Send the test messages first.");
-        } else if (yes.isEmpty() && !none.isSelected()) {
+        } else if (none.isSelected()) {
+            if (Ui.second(frame, "Forwarding cannot start, because you could not read the messages.\n\n"
+                + "Usually the public key belongs to another address, or its private key is not in the destination "
+                + "account. Export the public key again from the destination address itself.\n\n"
+                + "Otherwise the mail service does not support this type of key yet.", "Close",
+                "Choose another key")) {
+                show(DESTINATION);
+            }
+        } else if (best == null) {
             error("Tick the messages you can read, or \"I can't read any of them\".");
         } else {
-            result.setText(resultText(yes));
-            result.setCaretPosition(0);
-            show(3);
+            settings.format = best;
+            summary.setText("New mail for " + settings.fromAddress + "\nwill be encrypted and sent to "
+                + settings.destination + ".\nMail that is already in the mailbox is not forwarded.\n\nFormat: " + best
+                + "\n\nKey:\n" + key.describe());
+            summary.setCaretPosition(0);
+            show(START);
         }
     }
 
-    /** Nothing here identifies the user, so it can be passed on as it is. */
-    private String resultText(List<String> yes) {
-        Owner owner = key.ownerIs(settings.destination);
-        String details = "\n\nTo pass on:\nReadable: " + (yes.isEmpty() ? "none" : String.join(", ", yes))
-            + "\nKey: OpenPGP version " + key.version() + ", post-quantum " + (key.isPostQuantum() ? "yes" : "no")
-            + "\nKey names the destination address: " + (owner == Owner.SAME_ADDRESS ? "yes"
-                : owner == Owner.OTHER_ADDRESS ? "NO, another address" : "it names no address");
-        if (!yes.isEmpty()) {
-            return "Format " + yes.get(0) + " works for this mailbox." + details;
+    // ---- 4. Start
+
+    private void finish() {
+        try {
+            profile.saveCredentials(new String(password.getPassword()), smtpSecret());
+            profile.saveKey(key);
+            profile.saveSettings(settings);
+        } catch (IOException | ForwardException e) {
+            error("The setup could not be saved: " + e.getMessage());
+            return;
         }
-        return "None of the formats works. The usual reasons are:\n"
-            + "- The private key for this public key is not in the destination account, or it belongs to another "
-            + "address. Export the public key again from the destination address itself.\n"
-            + "- The mail service does not support this type of key yet." + details;
+        close(true);
     }
 }

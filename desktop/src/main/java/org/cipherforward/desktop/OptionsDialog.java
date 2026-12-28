@@ -1,0 +1,116 @@
+package org.cipherforward.desktop;
+
+import java.awt.BorderLayout;
+import java.io.IOException;
+import java.util.List;
+
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JSpinner;
+import javax.swing.JTextField;
+import javax.swing.SpinnerNumberModel;
+
+import org.cipherforward.core.ForwardException;
+import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Settings;
+import org.cipherforward.core.config.Settings.AfterForward;
+import org.cipherforward.core.mime.MailFormat;
+
+/** Everything that has a sensible default. */
+final class OptionsDialog {
+    private final Profile profile;
+    private final JDialog dialog;
+    private final Settings settings;
+    private boolean saved;
+
+    private final JTextField folder = new JTextField(28);
+    private final JTextField subject = new JTextField(28);
+    private final JComboBox<MailFormat> format = new JComboBox<>(MailFormat.values());
+    private final JCheckBox attach = new JCheckBox("Attach the original as an unmodified .eml file");
+    private final JCheckBox requirePq = new JCheckBox("Refuse to send unless the key is post-quantum");
+    private final JSpinner maxMb = new JSpinner(new SpinnerNumberModel(25, 1, 100, 1));
+    private final JComboBox<String> after = new JComboBox<>(
+        new String[] {"Leave it untouched", "Mark it as read", "Move it to a folder"});
+    private final JTextField moveFolder = new JTextField(28);
+    private final JCheckBox autoStart = new JCheckBox("Start with Windows");
+
+    private OptionsDialog(JFrame parent, Profile profile) throws IOException {
+        this.profile = profile;
+        this.settings = profile.settings();
+        this.dialog = new JDialog(parent, "Options", true);
+        folder.setText(settings.imapFolder);
+        subject.setText(settings.outerSubject);
+        format.setSelectedItem(settings.format);
+        attach.setSelected(settings.attachOriginal);
+        requirePq.setSelected(settings.requirePostQuantum);
+        maxMb.setValue(settings.maxMessageMb);
+        after.addActionListener(e -> moveFolder.setEnabled(after.getSelectedIndex() == AfterForward.MOVE.ordinal()));
+        after.setSelectedIndex(settings.afterForward.ordinal());
+        moveFolder.setText(settings.moveFolder);
+
+        Ui.Form f = new Ui.Form()
+            .row("Folder to watch", folder)
+            .heading("Forwarded message")
+            .row("Visible subject", subject)
+            .wide(new JLabel("The real sender and subject are only visible after decryption."), 0)
+            .row("Format", Ui.line(format, new JLabel("Use \"Change setup\" to find a readable one.")), format)
+            .row("Largest message (MB)", Ui.line(maxMb), maxMb)
+            .wide(attach, 0)
+            .wide(requirePq, 0)
+            .heading("Original message, after forwarding")
+            .row("Action", after)
+            .row("Folder", moveFolder);
+        if (AutoStart.available()) {
+            autoStart.setSelected(AutoStart.enabled());
+            f.wide(autoStart, 14);
+        }
+        JButton cancel = new JButton("Cancel");
+        cancel.addActionListener(e -> dialog.dispose());
+        JButton save = new JButton("Save");
+        save.addActionListener(e -> save());
+        dialog.add(f, BorderLayout.CENTER);
+        dialog.add(Ui.footer(new JLabel(), cancel, save), BorderLayout.SOUTH);
+        dialog.getRootPane().setDefaultButton(save);
+        dialog.pack();
+        dialog.setLocationRelativeTo(parent);
+    }
+
+    /** Returns whether the options were changed and stored. */
+    static boolean edit(JFrame parent, Profile profile) throws IOException {
+        OptionsDialog d = new OptionsDialog(parent, profile);
+        d.dialog.setVisible(true);
+        return d.saved;
+    }
+
+    private void save() {
+        settings.imapFolder = folder.getText().trim();
+        settings.outerSubject = subject.getText().trim();
+        settings.format = (MailFormat) format.getSelectedItem();
+        settings.attachOriginal = attach.isSelected();
+        settings.requirePostQuantum = requirePq.isSelected();
+        settings.maxMessageMb = (Integer) maxMb.getValue();
+        settings.afterForward = AfterForward.values()[after.getSelectedIndex()];
+        settings.moveFolder = moveFolder.getText().trim();
+        List<String> problems = settings.problems();
+        if (!problems.isEmpty()) {
+            Ui.warn(dialog, String.join("\n", problems));
+            return;
+        }
+        try {
+            profile.key().checkUsable(settings.requirePostQuantum);
+            profile.saveSettings(settings);
+        } catch (IOException | ForwardException e) {
+            Ui.warn(dialog, e.getMessage());
+            return;
+        }
+        if (AutoStart.available() && autoStart.isSelected() != AutoStart.enabled()) {
+            AutoStart.set(autoStart.isSelected());
+        }
+        saved = true;
+        dialog.dispose();
+    }
+}

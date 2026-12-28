@@ -22,6 +22,12 @@ forward.to=safe@example.net
 pgp.key-file=recipient.asc
 # true: refuse to send unless the key is post-quantum
 forward.require-post-quantum=false
+# How messages are encrypted, all as PGP/MIME (RFC 3156):
+#   C  AES-256 in the form that nearly every mail service reads, including Proton Mail (default)
+#   A  the newest form (RFC 9580 authenticated encryption), if the recipient's program supports it
+#   B  like A, with descriptions and file names on each part
+# All three use the post-quantum key if there is one.
+forward.format=C
 forward.subject=Encrypted message
 # true: attach the untouched original as an .eml file
 forward.attach-original=false
