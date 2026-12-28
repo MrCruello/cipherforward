@@ -109,7 +109,7 @@ public final class Main {
         });
     }
 
-    private static File defaultDataDir() {
+    static File defaultDataDir() {
         String home = System.getProperty("user.home");
         if (Platform.isWindows()) {
             String appData = System.getenv("APPDATA");

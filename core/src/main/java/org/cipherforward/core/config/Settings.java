@@ -8,6 +8,8 @@ import java.util.Properties;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 
+import org.cipherforward.core.mime.MailFormat;
+
 /** All user settings except passwords and the recipient key, which are stored separately. */
 public final class Settings {
     /** Unencrypted connections are deliberately not offered. */
@@ -33,6 +35,7 @@ public final class Settings {
 
     public String destination = "";
     public String outerSubject = "Encrypted message";
+    public MailFormat format = MailFormat.A;
     public boolean requirePostQuantum;
     public boolean attachOriginal;
 
@@ -142,6 +145,7 @@ public final class Settings {
         p.setProperty("smtp.from", fromAddress.trim());
         p.setProperty("forward.to", destination.trim());
         p.setProperty("forward.subject", outerSubject.trim());
+        p.setProperty("forward.format", format.name());
         p.setProperty("forward.require-post-quantum", String.valueOf(requirePostQuantum));
         p.setProperty("forward.attach-original", String.valueOf(attachOriginal));
         p.setProperty("forward.max-message-mb", String.valueOf(maxMessageMb));
@@ -168,6 +172,7 @@ public final class Settings {
         d.fromAddress = text(p, "smtp.from", d.fromAddress);
         d.destination = text(p, "forward.to", d.destination);
         d.outerSubject = text(p, "forward.subject", d.outerSubject);
+        d.format = choice(p, "forward.format", d.format);
         d.requirePostQuantum = flag(p, "forward.require-post-quantum");
         d.attachOriginal = flag(p, "forward.attach-original");
         d.maxMessageMb = number(p, "forward.max-message-mb", d.maxMessageMb);

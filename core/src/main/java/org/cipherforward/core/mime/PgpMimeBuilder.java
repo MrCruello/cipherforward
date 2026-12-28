@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
 import jakarta.mail.internet.MailDateFormat;
@@ -18,14 +17,15 @@ import org.cipherforward.core.pgp.PgpEncryptor;
 import org.cipherforward.core.pgp.RecipientKey;
 
 /**
- * Builds RFC 3156 multipart/encrypted messages. Everything about the original message, including its sender
- * and subject, is placed inside the encryption.
+ * Builds the messages that are sent: RFC 3156 multipart/encrypted, always. Everything about the original message,
+ * including who sent it and its subject, goes inside the encryption.
  */
 public final class PgpMimeBuilder {
-    /** Lists every CipherForward installation a message has passed through, to break forwarding loops. */
+    /** Lists the CipherForward installations a message has passed through, to break forwarding loops. */
     public static final String TRACE_HEADER = "X-CipherForward-Trace";
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int MAX_TRACE = 500;
 
     private final Settings settings;
     private final RecipientKey key;
@@ -39,119 +39,127 @@ public final class PgpMimeBuilder {
 
     /** Wraps a received message for forwarding. */
     public byte[] forward(RawMessage original) throws ForwardException {
-        ByteArrayOutputStream inner = new ByteArrayOutputStream(original.data().length + 2048);
-        String boundary = randomToken();
-        raw(inner, "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"; protected-headers=\"v1\"\r\n");
-        String subject = original.decodedHeader("Subject");
-        // "Protected headers": supporting mail apps show this in place of the generic outer subject.
-        raw(inner, "Subject: " + encodeHeader(subject.isEmpty() ? "(no subject)" : subject, 9) + "\r\n\r\n");
-
-        raw(inner, "--" + boundary + "\r\n");
-        textPart(inner, summary(original));
-        raw(inner, "\r\n--" + boundary + "\r\n");
-        if (settings.attachOriginal) {
-            raw(inner, "Content-Type: message/rfc822\r\n"
-                + "Content-Disposition: attachment; filename=\"original.eml\"\r\n\r\n");
-            inner.write(original.data(), 0, original.data().length);
-        } else {
-            raw(inner, original.rawContentHeaders());
-            raw(inner, "\r\n");
-            inner.write(original.data(), original.bodyStart(), original.data().length - original.bodyStart());
-        }
-        raw(inner, "\r\n--" + boundary + "--\r\n");
-
-        StringBuilder trace = new StringBuilder();
-        for (String t : original.headers(TRACE_HEADER)) {
-            for (String id : t.split("[\\s,]+")) {
-                // Copy only well-formed ids: this value comes from an untrusted message.
-                if (id.matches("[0-9a-f]{32}") && trace.length() < 500) {
-                    trace.append(id).append(",\r\n ");
-                }
-            }
-        }
-        return wrap(inner.toByteArray(), trace + installId);
+        return envelope(settings.format, settings.outerSubject, trace(original), content(original));
     }
 
-    /** An encrypted message to confirm that the whole chain works. */
+    /** A harmless message in the chosen format. */
     public byte[] testMessage() throws ForwardException {
-        ByteArrayOutputStream inner = new ByteArrayOutputStream();
-        textPart(inner, "This is a test message from CipherForward.\r\n\r\n"
-            + "If you can read it, sending and encryption both work.\r\n");
-        return wrap(inner.toByteArray(), installId);
+        return testMessage(settings.format, settings.outerSubject);
     }
 
-    private byte[] wrap(byte[] inner, String trace) throws ForwardException {
-        byte[] encrypted = PgpEncryptor.encrypt(key, inner, settings.requirePostQuantum);
+    /** One of the messages the recipient compares during setup, built exactly like a forwarded one. */
+    public byte[] formatTest(MailFormat format) throws ForwardException {
+        return testMessage(format, "Test " + format);
+    }
+
+    private byte[] testMessage(MailFormat format, String subject) throws ForwardException {
+        String original = "From: CipherForward <" + settings.fromAddress + ">\r\n"
+            + "Subject: " + encoded(subject, 9) + "\r\n"
+            + "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            + "You can read this, so format " + format + " works.\r\n";
+        return envelope(format, subject, installId,
+            content(new RawMessage(original.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    // ---- Inside the encryption
+
+    private byte[] content(RawMessage original) {
         String boundary = randomToken();
-        String from = settings.fromAddress;
-        ByteArrayOutputStream out = new ByteArrayOutputStream(encrypted.length + 2048);
-        raw(out, "From: <" + from + ">\r\n"
-            + "To: <" + settings.destination + ">\r\n"
-            + "Subject: " + encodeHeader(settings.outerSubject, 9) + "\r\n"
-            + "Date: " + new MailDateFormat().format(new Date()) + "\r\n"
-            + "Message-ID: <" + randomToken() + "@" + from.substring(from.indexOf('@') + 1) + ">\r\n"
-            + "Auto-Submitted: auto-forwarded\r\n"
-            + TRACE_HEADER + ": " + trace + "\r\n"
-            + "MIME-Version: 1.0\r\n"
-            + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\";\r\n"
-            + " boundary=\"" + boundary + "\"\r\n\r\n"
-            + "This is an OpenPGP/MIME encrypted message (RFC 9580 and RFC 3156)\r\n"
+        String subject = original.decodedHeader("Subject");
+        ByteArrayOutputStream out = new ByteArrayOutputStream(original.data().length + 2048);
+        // Mail programs that know "protected headers" show this subject instead of the visible one.
+        ascii(out, "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"; protected-headers=\"v1\"\r\n"
+            + "Subject: " + encoded(subject.isEmpty() ? "(no subject)" : subject, 9) + "\r\n\r\n"
             + "--" + boundary + "\r\n"
-            + "Content-Type: application/pgp-encrypted\r\n"
-            + "Content-Description: PGP/MIME version identification\r\n\r\n"
-            + "Version: 1\r\n\r\n"
-            + "--" + boundary + "\r\n"
-            + "Content-Type: application/octet-stream; name=\"encrypted.asc\"\r\n"
-            + "Content-Description: OpenPGP encrypted message\r\n"
-            + "Content-Disposition: inline; filename=\"encrypted.asc\"\r\n\r\n");
-        writeWithCrlf(out, encrypted);
-        raw(out, "\r\n--" + boundary + "--\r\n");
+            + "Content-Type: text/plain; charset=utf-8\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\n"
+            + Base64.getMimeEncoder().encodeToString(summary(original).getBytes(StandardCharsets.UTF_8)) + "\r\n"
+            + "\r\n--" + boundary + "\r\n");
+        int from = 0;
+        if (settings.attachOriginal) {
+            ascii(out, "Content-Type: message/rfc822\r\n"
+                + "Content-Disposition: attachment; filename=\"original.eml\"\r\n\r\n");
+        } else {
+            ascii(out, original.rawContentHeaders() + "\r\n");
+            from = original.bodyStart();
+        }
+        out.write(original.data(), from, original.data().length - from);
+        ascii(out, "\r\n--" + boundary + "--\r\n");
         return out.toByteArray();
     }
 
-    private static String summary(RawMessage m) {
+    private static String summary(RawMessage original) {
         StringBuilder sb = new StringBuilder("---------- Forwarded message ----------\r\n");
-        for (String h : new String[] {"From", "Date", "Subject", "To", "Cc", "Reply-To"}) {
-            String v = m.decodedHeader(h);
-            if (!v.isEmpty()) {
-                sb.append(h).append(": ").append(v).append("\r\n");
+        for (String name : new String[] {"From", "Date", "Subject", "To", "Cc", "Reply-To"}) {
+            String value = original.decodedHeader(name);
+            if (!value.isEmpty()) {
+                sb.append(name).append(": ").append(value).append("\r\n");
             }
         }
         return sb.append("\r\n").toString();
     }
 
-    private static void textPart(ByteArrayOutputStream out, String text) {
-        raw(out, "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-        raw(out, Base64.getMimeEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)) + "\r\n");
+    // ---- Outside the encryption
+
+    private byte[] envelope(MailFormat format, String subject, String trace, byte[] content)
+        throws ForwardException {
+        byte[] armored = PgpEncryptor.encrypt(key, content, settings.requirePostQuantum, format.encryption);
+        String boundary = randomToken();
+        String from = settings.fromAddress;
+        boolean d = format.described;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(armored.length / 60 * 62 + 2048);
+        ascii(out, "From: <" + from + ">\r\n"
+            + "To: <" + settings.destination + ">\r\n"
+            + "Subject: " + encoded(subject, 9) + "\r\n"
+            + "Date: " + new MailDateFormat().format(new Date()) + "\r\n"
+            + "Message-ID: <" + randomToken() + from.substring(from.lastIndexOf('@')) + ">\r\n"
+            + "Auto-Submitted: auto-forwarded\r\n"
+            + TRACE_HEADER + ": " + trace + "\r\n"
+            + "MIME-Version: 1.0\r\n"
+            + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\";\r\n"
+            + " boundary=\"" + boundary + "\"\r\n\r\n"
+            + (d ? "This is an OpenPGP/MIME encrypted message (RFC 9580 and RFC 3156)\r\n" : "")
+            + "--" + boundary + "\r\n"
+            + "Content-Type: application/pgp-encrypted\r\n"
+            + (d ? "Content-Description: PGP/MIME version identification\r\n" : "")
+            + "\r\nVersion: 1\r\n\r\n"
+            + "--" + boundary + "\r\n"
+            + "Content-Type: application/octet-stream" + (d ? "; name=\"encrypted.asc\"" : "") + "\r\n"
+            + (d ? "Content-Description: OpenPGP encrypted message\r\n"
+                + "Content-Disposition: inline; filename=\"encrypted.asc\"\r\n" : "")
+            + "\r\n");
+        // The library ends lines the way the computer does; mail needs CRLF everywhere.
+        ascii(out, new String(armored, StandardCharsets.US_ASCII).replace("\r", "").replace("\n", "\r\n"));
+        ascii(out, "\r\n--" + boundary + "--\r\n");
+        return out.toByteArray();
     }
 
-    private static String encodeHeader(String value, int used) {
-        String clean = value.replaceAll("\\p{Cntrl}+", " ").trim();
-        try {
-            return MimeUtility.fold(used, MimeUtility.encodeText(clean, "UTF-8", null));
-        } catch (UnsupportedEncodingException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /** Armor uses the platform's line separator; mail requires CRLF. */
-    private static void writeWithCrlf(ByteArrayOutputStream out, byte[] data) {
-        for (byte b : data) {
-            if (b == '\n') {
-                out.write('\r');
-                out.write('\n');
-            } else if (b != '\r') {
-                out.write(b);
+    /** Installation ids are copied only if well-formed, because the incoming header may come from anyone. */
+    private String trace(RawMessage original) {
+        StringBuilder sb = new StringBuilder();
+        for (String header : original.headers(TRACE_HEADER)) {
+            for (String id : header.split("[\\s,]+")) {
+                if (id.matches("[0-9a-f]{32}") && sb.length() < MAX_TRACE) {
+                    sb.append(id).append(",\r\n ");
+                }
             }
         }
+        return sb.append(installId).toString();
     }
 
-    private static void raw(ByteArrayOutputStream out, String s) {
-        byte[] b = s.getBytes(StandardCharsets.ISO_8859_1);
-        out.write(b, 0, b.length);
+    /** True if this installation already forwarded the message, or if it is a bounce of something it sent. */
+    public static boolean isLoop(RawMessage m, String installId) {
+        if (m.headers(TRACE_HEADER).stream().anyMatch(t -> t.contains(installId))) {
+            return true;
+        }
+        boolean bounce = m.headers("Return-Path").contains("<>") || m.headers("Content-Type").stream().limit(1)
+            .anyMatch(t -> t.toLowerCase(Locale.ROOT).startsWith("multipart/report"));
+        return bounce && new String(m.data(), StandardCharsets.ISO_8859_1).contains(installId);
     }
 
-    /** 128 random bits as hex; also the format of installation ids. */
+    // ---- Helpers
+
+    /** 128 random bits in hexadecimal; also the form of installation ids. */
     public static String randomToken() {
         byte[] b = new byte[16];
         RANDOM.nextBytes(b);
@@ -162,17 +170,19 @@ public final class PgpMimeBuilder {
         return sb.toString();
     }
 
-    /** True if this installation already forwarded the message, or it is a bounce of something we sent. */
-    public static boolean isLoop(RawMessage m, String installId) {
-        for (String t : m.headers(TRACE_HEADER)) {
-            if (t.contains(installId)) {
-                return true;
-            }
+    /** A header value that cannot start a new header line, whatever the original contained. */
+    private static String encoded(String value, int used) {
+        try {
+            return MimeUtility.fold(used,
+                MimeUtility.encodeText(value.replaceAll("\\p{Cntrl}+", " ").trim(), "UTF-8", null));
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
         }
-        List<String> type = m.headers("Content-Type");
-        List<String> returnPath = m.headers("Return-Path");
-        boolean bounce = (!type.isEmpty() && type.get(0).toLowerCase(Locale.ROOT).startsWith("multipart/report"))
-            || returnPath.contains("<>");
-        return bounce && new String(m.data(), StandardCharsets.ISO_8859_1).contains(installId);
+    }
+
+    /** ISO-8859-1 so that raw header bytes from the original survive. */
+    private static void ascii(ByteArrayOutputStream out, String s) {
+        byte[] b = s.getBytes(StandardCharsets.ISO_8859_1);
+        out.write(b, 0, b.length);
     }
 }

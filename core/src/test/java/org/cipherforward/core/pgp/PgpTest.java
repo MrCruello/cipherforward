@@ -60,6 +60,28 @@ class PgpTest {
         assertEquals(Set.of(algorithm), recipientAlgorithms(message));
         assertEquals(seipd, seipdVersion(message));
         assertArrayEquals(TEXT, TestKeys.decrypt(TestKeys.secret(TestKeys.resource(sec)), message));
+
+        // The compatible form changes only the outer encryption, never which key protects it.
+        message = PgpEncryptor.encrypt(key, TEXT, algorithm >= 35, Encryption.COMPATIBLE);
+        assertEquals(Set.of(algorithm), recipientAlgorithms(message));
+        assertEquals(1, seipdVersion(message));
+        assertArrayEquals(TEXT, TestKeys.decrypt(TestKeys.secret(TestKeys.resource(sec)), message));
+    }
+
+    @Test
+    void noticesKeysOfOtherAddresses() throws Exception {
+        BcOpenPGPApi api = new BcOpenPGPApi();
+        RecipientKey key = RecipientKey.parse(
+            api.generateKey(6).ed25519x25519Key("Jo <Jo@example.org>").build().toCertificate().toAsciiArmoredString());
+        assertEquals(RecipientKey.Owner.SAME_ADDRESS, key.ownerIs(" jo@EXAMPLE.org"));
+        assertEquals(RecipientKey.Owner.SAME_ADDRESS, key.ownerIs("jo+mail@example.org"));
+        assertEquals(RecipientKey.Owner.OTHER_ADDRESS, key.ownerIs("joe@example.org"));
+        RecipientKey bare = RecipientKey.parse(
+            api.generateKey(6).ed25519x25519Key("jo@example.org").build().toCertificate().toAsciiArmoredString());
+        assertEquals(RecipientKey.Owner.SAME_ADDRESS, bare.ownerIs("jo@example.org"));
+        RecipientKey unnamed = RecipientKey.parse(
+            api.generateKey(6).ed25519x25519Key("Jo").build().toCertificate().toAsciiArmoredString());
+        assertEquals(RecipientKey.Owner.NOT_NAMED, unnamed.ownerIs("jo@example.org"));
     }
 
     /** Proves the library reads the RFC's own ciphertext, not just what it wrote itself. */

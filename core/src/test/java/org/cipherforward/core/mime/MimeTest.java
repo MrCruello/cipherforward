@@ -53,7 +53,39 @@ class MimeTest {
 
     @Test
     void outerMessageFollowsRfc3156AndLeaksNothing() throws Exception {
-        byte[] outer = forward(TestData.settings(), ORIGINAL);
+        for (MailFormat format : MailFormat.values()) {
+            Settings s = TestData.settings();
+            s.format = format;
+            checkOuter(forward(s, ORIGINAL));
+        }
+    }
+
+    @Test
+    void plainFormatHasNothingBeyondTheRfcExample() throws Exception {
+        for (MailFormat format : new MailFormat[] {MailFormat.A, MailFormat.C}) {
+            Settings s = TestData.settings();
+            s.format = format;
+            String text = new String(forward(s, ORIGINAL), StandardCharsets.US_ASCII);
+            String body = text.substring(text.indexOf("\r\n\r\n") + 4);
+            assertTrue(body.matches("(?s)--(\\w+)\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n"
+                + "\r\n--\\1\r\nContent-Type: application/octet-stream\r\n\r\n-----BEGIN PGP MESSAGE-----\r\n.*"
+                + "-----END PGP MESSAGE-----\r\n\r\n--\\1--\r\n"), body.substring(0, 300));
+        }
+    }
+
+    @Test
+    void setupTestsSayWhichFormatTheyAre() throws Exception {
+        RecipientKey key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
+        for (MailFormat format : MailFormat.values()) {
+            byte[] outer = new PgpMimeBuilder(TestData.settings(), key, ID).formatTest(format);
+            assertEquals("Test " + format, parse(outer).getSubject());
+            MimeMultipart inner = (MimeMultipart) decrypt(outer).getContent();
+            assertEquals("You can read this, so format " + format + " works.",
+                new String(read(inner.getBodyPart(1)), StandardCharsets.UTF_8).trim());
+        }
+    }
+
+    private static void checkOuter(byte[] outer) throws Exception {
         MimeMessage m = parse(outer);
         ContentType ct = new ContentType(m.getContentType());
         assertTrue(ct.match("multipart/encrypted"));

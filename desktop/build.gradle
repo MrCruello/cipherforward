@@ -18,7 +18,9 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
 }
-application { mainClass = 'org.cipherforward.desktop.Main' }
+// -Pcheck builds the small program that only runs the setup pages.
+def check = project.hasProperty('check')
+application { mainClass = "org.cipherforward.desktop.${check ? 'CheckMain' : 'Main'}" }
 test { useJUnitPlatform() }
 
 // One runnable file for every operating system.
@@ -89,7 +91,7 @@ tasks.register('windowsRuntime', Exec) {
 
 tasks.register('windowsZip', Zip) {
     dependsOn 'createExe', 'windowsRuntime'
-    archiveFileName = 'CipherForward-windows-x64.zip'
+    archiveFileName = check ? 'CipherForward-check.zip' : 'CipherForward-windows-x64.zip'
     destinationDirectory = layout.buildDirectory.dir('dist')
     into 'CipherForward'
     from(layout.buildDirectory.dir('launch4j')) { include 'CipherForward.exe', 'lib/**' }

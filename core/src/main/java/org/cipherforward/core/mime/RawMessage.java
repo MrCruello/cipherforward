@@ -8,65 +8,71 @@ import java.util.Locale;
 
 import jakarta.mail.internet.MimeUtility;
 
-/** A received message split into raw header fields and body, without altering a single byte of either. */
+/** A received message as header fields and body. Works on positions in the original bytes, which never change. */
 public final class RawMessage {
     private static final class Field {
         final String name;
-        /** The complete field including name, folding and line ending, as ISO-8859-1 so bytes survive. */
-        final String raw;
+        /** The whole field with name, folding and line ending. ISO-8859-1 maps every byte to one character. */
+        String raw;
 
         Field(String name, String raw) {
             this.name = name;
             this.raw = raw;
         }
+
+        String value() {
+            return raw.substring(raw.indexOf(':') + 1).replaceAll("\r?\n(?=[ \t])", "").trim();
+        }
     }
 
     private final byte[] data;
-    private final int bodyStart;
     private final List<Field> fields = new ArrayList<>();
+    private final int bodyStart;
 
     public RawMessage(byte[] data) {
         this.data = data;
-        int pos = 0;
-        String name = null;
-        StringBuilder current = new StringBuilder();
-        while (pos < data.length) {
-            int end = pos;
-            while (end < data.length && data[end] != '\n') {
-                end++;
-            }
-            int next = Math.min(end + 1, data.length);
-            String line = new String(data, pos, next - pos, StandardCharsets.ISO_8859_1);
-            boolean continuation = line.charAt(0) == ' ' || line.charAt(0) == '\t';
-            if (line.equals("\r\n") || line.equals("\n")) {
-                pos = next;
-                break;
-            }
-            if (continuation && name != null) {
-                current.append(line);
-            } else {
-                flush(name, current);
-                name = null;
-                int colon = line.indexOf(':');
-                if (colon > 0 && line.substring(0, colon).trim().matches("[!-~&&[^:]]+")) {
-                    name = line.substring(0, colon).trim();
-                    current.append(line);
-                } else if (!line.startsWith("From ") && !line.startsWith(">From ")) {
-                    // Not a header line (nor an mbox marker): the body starts here without a separator.
-                    break;
-                }
-            }
-            pos = next;
-        }
-        flush(name, current);
-        this.bodyStart = pos;
+        this.bodyStart = readHeader();
     }
 
-    private void flush(String name, StringBuilder current) {
-        if (name != null) {
-            fields.add(new Field(name, current.toString()));
+    /** Fills {@link #fields} and returns where the body starts. Accepts CRLF and LF, and damaged headers. */
+    private int readHeader() {
+        Field last = null;
+        for (int start = 0; start < data.length; ) {
+            int end = endOfLine(start);
+            String line = new String(data, start, end - start, StandardCharsets.ISO_8859_1);
+            if (line.equals("\r\n") || line.equals("\n")) {
+                return end;
+            }
+            String name = fieldName(line);
+            if (last != null && (line.charAt(0) == ' ' || line.charAt(0) == '\t')) {
+                last.raw += line;
+            } else if (name != null) {
+                last = new Field(name, line);
+                fields.add(last);
+            } else if (line.startsWith("From ") || line.startsWith(">From ")) {
+                // A mailbox file's separator line, left behind by some servers.
+                last = null;
+            } else {
+                // Not a header line: the body begins without the empty line.
+                return start;
+            }
+            start = end;
         }
-        current.setLength(0);
+        return data.length;
+    }
+
+    private int endOfLine(int from) {
+        int i = from;
+        while (i < data.length && data[i] != '\n') {
+            i++;
+        }
+        return Math.min(i + 1, data.length);
+    }
+
+    private static String fieldName(String line) {
+        int colon = line.indexOf(':');
+        String name = colon > 0 ? line.substring(0, colon).trim() : "";
+        return name.matches("[!-~]+") ? name : null;
     }
 
     public byte[] data() {
@@ -82,39 +88,38 @@ public final class RawMessage {
         List<String> values = new ArrayList<>();
         for (Field f : fields) {
             if (f.name.equalsIgnoreCase(name)) {
-                values.add(f.raw.substring(f.raw.indexOf(':') + 1).replaceAll("\r?\n(?=[ \t])", "").trim());
+                values.add(f.value());
             }
         }
         return values;
     }
 
-    /** First value of a header with RFC 2047 words decoded and control characters removed, or "". */
+    /** The first value of a header as readable text on one line, or "" if it is missing. */
     public String decodedHeader(String name) {
         List<String> values = headers(name);
         if (values.isEmpty()) {
             return "";
         }
-        String raw = values.get(0);
-        // Raw 8-bit headers are nowadays UTF-8 (RFC 6532).
-        String utf8 = new String(raw.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
-        String text = utf8.indexOf('\uFFFD') >= 0 ? raw : utf8;
+        String text = values.get(0);
+        String utf8 = new String(text.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+        if (utf8.indexOf('\uFFFD') < 0) {
+            // Unencoded non-ASCII text is UTF-8 today (RFC 6532).
+            text = utf8;
+        }
         try {
             text = MimeUtility.decodeText(text);
         } catch (UnsupportedEncodingException | RuntimeException e) {
-            // Unknown charset: show the undecoded text rather than failing the message.
+            // An unknown character set is no reason to lose the message; show the text as it is.
         }
         return text.replaceAll("\\p{Cntrl}+", " ").trim();
     }
 
-    /** The raw Content-* fields, each CRLF- or LF-terminated as received. */
+    /** The untouched Content-* fields, which describe the body. */
     String rawContentHeaders() {
         StringBuilder sb = new StringBuilder();
         for (Field f : fields) {
             if (f.name.toLowerCase(Locale.ROOT).startsWith("content-")) {
-                sb.append(f.raw);
-                if (!f.raw.endsWith("\n")) {
-                    sb.append("\r\n");
-                }
+                sb.append(f.raw).append(f.raw.endsWith("\n") ? "" : "\r\n");
             }
         }
         return sb.toString();

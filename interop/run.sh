@@ -35,11 +35,19 @@ js+=("${dec[@]:0:8}")
 cp=$(./gradlew -q :core:testClasspath 2>/dev/null | sed -n 's/^CP=//p')
 java -cp "$cp" org.cipherforward.core.InteropTool "${enc[@]}"
 
+# Every message exists in both forms, see Encryption.java.
+for list in dec js; do
+  declare -n l=$list; n=${#l[@]}
+  for ((i = 0; i < n; i += 2)); do l+=("${l[i]}" "${l[i+1]}.compatible"); done
+done
+
 echo "== ProtonMail go-crypto (v6 and post-quantum)"
 (cd interop && go run . "$work/plain" "${dec[@]}")
 echo "== OpenPGP.js (v4, v6 and post-quantum)"
 (cd interop && node openpgpjs.mjs decrypt "$work/plain" "${js[@]}")
 echo "== GnuPG (v4 classical)"
 for alg in rsa3072 future-default; do
-  gpg --batch -q -d "$work/$alg.msg" 2>/dev/null | cmp - "$work/plain" && echo "ok   $alg"
+  for m in "$work/$alg.msg" "$work/$alg.msg.compatible"; do
+    gpg --batch -q -d "$m" 2>/dev/null | cmp - "$work/plain" && echo "ok   $(basename "$m")"
+  done
 done
