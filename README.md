@@ -76,4 +76,5 @@ Needs JDK 21. The Android module is included when `ANDROID_HOME` is set.
 
 ## License
 
-[MIT](LICENSE). The libraries bundled in the built programs keep their own licenses.
+[MIT](LICENSE). The libraries bundled in the built programs keep their own licenses, listed in
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
