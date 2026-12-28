@@ -73,3 +73,7 @@ Needs JDK 21. The Android module is included when `ANDROID_HOME` is set.
     interop/run.sh                       # decrypts the output with ProtonMail's library and GnuPG
 
 `.github/workflows/build.yml` does all of this on GitHub and also produces a Windows `.msi` installer.
+
+## License
+
+[MIT](LICENSE). The libraries bundled in the built programs keep their own licenses.
