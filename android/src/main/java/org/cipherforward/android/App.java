@@ -93,8 +93,11 @@ public final class App extends Application implements EngineListener {
         notifyObserver();
     }
 
+    /** The same intent as the app icon's, so that it returns to an open setup instead of covering it. */
     PendingIntent openScreen() {
-        return PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Intent icon = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClass(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(this, 0, icon, PendingIntent.FLAG_IMMUTABLE);
     }
 
     void showProblem(String text) {

@@ -2,16 +2,23 @@ CipherForward watches an IMAP mailbox and forwards new mail as PGP/MIME, encrypt
 
 | System | File |
 |---|---|
-| Windows 10/11 (64-bit), installer | `CipherForward-1.0.1.msi` |
+| Windows 10/11 (64-bit), installer | `CipherForward-2.0.0.msi` |
 | Windows 10/11 (64-bit), no installation | `CipherForward-windows-x64.zip` |
 | Android 8.0 or newer | `cipherforward.apk` |
 | Any system with Java 17 or newer | `cipherforward.jar` |
 
-Setup is described in the [README](https://github.com/MrCruello/cipherforward#readme). Send the encrypted test message and check that the recipient can decrypt it before you start forwarding.
+## New in 2.0
+
+- Messages are readable in Proton Mail with version 6 keys. They are now sent in *format C*, whose encryption is more widely supported. It is still PGP/MIME with AES-256, and post-quantum if the key is.
+- A new setup in four steps sends three test messages and uses the format you can read.
+- A warning if the public key belongs to another address than the destination.
+- Simpler screens on Windows and Android: status, setup and options.
+
+Settings and passwords from version 1 are taken over, and format C is used without any action. Setup is described in the [README](https://github.com/MrCruello/cipherforward#readme).
 
 ## Known limits
 
-- This first version was tested against a local mail server, under Wine and on an Android emulator. It has not yet been tried with a public mail provider, on a physical phone, or as an installed program on a Windows PC.
+- Tested against a local mail server, under Wine and on an Android emulator. That Proton Mail can read format C was confirmed with a real account.
 - Outlook.com and Microsoft 365 do not work, because they do not accept password logins. Gmail and similar services need an app password.
 - Many mail programs, including GnuPG, cannot read RFC 9980 post-quantum messages yet.
 - The sending and destination addresses, the time and a generic subject stay readable.

@@ -14,12 +14,19 @@ The Windows program is not code-signed, so SmartScreen may warn the first time: 
 
 ## Set up
 
-1. **Mailbox:** enter the address to watch and its password. Server names are filled in for Gmail, Fastmail,
-   Yahoo, iCloud and GMX. Many providers require an *app password*; for Gmail turn on 2-Step Verification, then
-   create one at <https://myaccount.google.com/apppasswords>.
-2. **Key:** enter the destination address and import the recipient's **public** key. Compare the fingerprint.
-3. Press **Send encrypted test message** and check that the recipient can read it.
-4. Press **Start**. Only mail that arrives from then on is forwarded.
+The setup opens by itself and has four steps:
+
+1. **Mailbox:** the address to watch and its password. Server names are filled in for Gmail, Fastmail, Yahoo, iCloud
+   and GMX. Many providers require an *app password*; for Gmail turn on 2-Step Verification, then create one at
+   <https://myaccount.google.com/apppasswords>. The login is checked at once.
+2. **Destination:** the address to forward to and its **public** key. You are warned if the key names another address.
+   Compare the fingerprint. In Proton Mail on the web, export it under *Settings*, *All settings*, *Encryption and
+   keys*, *Email encryption keys*.
+3. **Which messages can you read?** Three harmless test messages are sent. Tick the ones you can read in the
+   destination mailbox; the app uses the best of them.
+4. **Start.** Only mail that arrives from then on is forwarded.
+
+*Change setup* repeats these steps later, and *Options* holds everything else.
 
 Microsoft accounts (Outlook.com, Hotmail, Microsoft 365) are not supported: they no longer accept passwords for
 IMAP.
@@ -28,9 +35,23 @@ On Android, *Options* selects between a check about every 15 minutes and an almo
 notification. For the instant mode, also allow unrestricted battery use. Some manufacturers stop background apps
 regardless; see <https://dontkillmyapp.com>.
 
+### The three formats
+
+All are PGP/MIME (RFC 3156) and use the same key, the post-quantum one if there is one.
+
+| | Encryption | Layout |
+|---|---|---|
+| A | newest: authenticated encryption of RFC 9580 (SEIPD v2, AES-256-OCB) | exactly as in RFC 3156 |
+| B | like A | with a description and file name on each part, as in version 1 |
+| C | widely supported: SEIPD v1, AES-256 | like A |
+
+**C is the default**, also after an update from version 1. Proton Mail showed messages in formats A and B as `BEGIN PGP
+MESSAGE` with a version 6 key, but could read C (tested in December 2026). For keys that do not announce support for
+the newest encryption, A and B use the same encryption as C.
+
 ## Without a window (servers)
 
-Copy `desktop/cipherforward.conf.example`, edit it, then:
+Copy `desktop/cipherforward.conf.example`, edit it (`forward.format` selects the format), then:
 
     java -jar cipherforward.jar --headless --config cipherforward.conf --test
     java -jar cipherforward.jar --headless --config cipherforward.conf
@@ -64,14 +85,13 @@ in particular uses a different, incompatible post-quantum format.
 
 ### If the recipient sees "BEGIN PGP MESSAGE"
 
-CipherForward always sends PGP/MIME (RFC 3156), never inline PGP. A mail program that cannot decrypt a message may
-show the encrypted text as if it were inline.
+Their mail program cannot decrypt the message; CipherForward never sends inline PGP.
 
-1. Compare the fingerprint in CipherForward with the one the recipient's mail program shows for that address. In
-   Proton Mail, the key must belong to the destination address itself.
-2. Look at the top `Content-Type` in the headers of the received message. It should be `multipart/encrypted`.
-3. In the desktop app, *Activity*, *Save last sent message* saves the encrypted message exactly as it was sent
-   (up to 1 MB, since the app was started). If it differs from what arrived, a mail server on the way changed it.
+1. Use *Change setup* and send the three test messages. If one is readable, tick it and finish the setup.
+2. If none is readable, the public key probably belongs to another address, or its private key is not in that account.
+   Export the public key again from the destination address itself.
+3. To look for changes on the way, *Save last sent message* in the desktop app saves the encrypted message exactly as
+   it was sent (up to 1 MB, since the app was started).
 
 ## Build
 

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <ScrollView android:id="@+id/page_options" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="20dp" android:paddingBottom="24dp">
+            <TextView style="@style/Title" android:text="@string/t_options" />
+            <TextView style="@style/Heading" android:text="@string/h_sync" />
+            <RadioGroup android:id="@+id/sync_mode" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/sync_periodic" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_sync_periodic" />
+                <RadioButton android:id="@+id/sync_instant" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_sync_instant" />
+            </RadioGroup>
+            <Button android:id="@+id/battery" style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/b_battery" />
+            <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_imap_folder">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/imap_folder" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" android:importantForAutofill="no" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <TextView style="@style/Heading" android:text="@string/h_msg" />
+            <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_subject">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/subject" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" android:importantForAutofill="no" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/subject_note" />
+            <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_max_mb">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/max_mb" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" android:importantForAutofill="no" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/attach" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/s_attach" />
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/require_pq" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/s_require_pq" />
+            <TextView style="@style/Heading" android:text="@string/h_format" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/format_note" />
+            <RadioGroup android:id="@+id/format" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/format_a" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_format_a" />
+                <RadioButton android:id="@+id/format_b" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_format_b" />
+                <RadioButton android:id="@+id/format_c" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_format_c" />
+            </RadioGroup>
+            <TextView style="@style/Heading" android:text="@string/h_after" />
+            <RadioGroup android:id="@+id/after" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/after_nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_nothing" />
+                <RadioButton android:id="@+id/after_read" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_read" />
+                <RadioButton android:id="@+id/after_move" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_move" />
+            </RadioGroup>
+            <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_move_folder">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/move_folder" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" android:importantForAutofill="no" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
+    </ScrollView>
+    <com.google.android.material.divider.MaterialDivider android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="20dp" android:paddingVertical="8dp">
+        <LinearLayout style="?attr/buttonBarStyle" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end" android:orientation="horizontal">
+            <Button android:id="@+id/cancel" style="?attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/b_cancel" />
+            <Button android:id="@+id/save" style="@style/Widget.Material3.Button" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="@string/b_save" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
