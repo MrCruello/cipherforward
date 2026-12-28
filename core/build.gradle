@@ -1,0 +1,30 @@
+plugins { id 'java-library' }
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 11
+    options.encoding = 'UTF-8'
+}
+dependencies {
+    api 'org.bouncycastle:bcpg-jdk18on:1.87'
+    api 'org.bouncycastle:bcprov-jdk18on:1.87'
+    api 'org.eclipse.angus:angus-mail:2.0.5'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+    testImplementation 'com.icegreen:greenmail:2.1.8'
+}
+test {
+    useJUnitPlatform()
+    maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
+    testLogging { events 'failed', 'skipped'; exceptionFormat = 'full' }
+}
+// Prints the class path for interop/run.sh.
+tasks.register('testClasspath') {
+    dependsOn 'testClasses'
+    def cp = sourceSets.test.runtimeClasspath
+    doLast { println 'CP=' + cp.asPath }
+}

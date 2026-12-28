@@ -1,0 +1,200 @@
+package org.cipherforward.core.engine;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.TreeMap;
+
+import org.cipherforward.core.ForwardException;
+import org.cipherforward.core.ForwardException.Kind;
+import org.cipherforward.core.TestData;
+import org.cipherforward.core.TestKeys;
+import org.cipherforward.core.config.Settings;
+import org.cipherforward.core.mail.MailSender;
+import org.cipherforward.core.mail.MailSource;
+import org.cipherforward.core.pgp.RecipientKey;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(60)
+class EngineTest {
+    /** Mailbox and outgoing server in memory, with scripted failures. */
+    static final class Fake implements MailSource, MailSender, EngineListener {
+        final TreeMap<Long, Incoming> box = new TreeMap<>();
+        final Deque<ForwardException> sendErrors = new ArrayDeque<>();
+        final List<Long> fetched = new ArrayList<>();
+        final List<Long> moved = new ArrayList<>();
+        final List<byte[]> sent = new ArrayList<>();
+        final List<String> events = new ArrayList<>();
+        long validity = 7;
+        byte[] content = "Subject: s\r\n\r\nhello".getBytes();
+
+        void add(long uid, long at) {
+            box.put(uid, new Incoming(uid, 100, at));
+        }
+
+        @Override public void connect() { }
+        @Override public long uidValidity() { return validity; }
+        @Override public long highestUid() { return box.isEmpty() ? 0 : box.lastKey(); }
+        @Override public List<Incoming> newerThan(long uid) { return new ArrayList<>(box.tailMap(uid, false).values()); }
+        @Override public byte[] fetch(long uid) { fetched.add(uid); return box.containsKey(uid) ? content : null; }
+        @Override public void markRead(long uid) { }
+        @Override public void move(long uid, String f) throws ForwardException {
+            moved.add(uid);
+            throw new ForwardException(Kind.NETWORK, "move failed");
+        }
+        @Override public void waitForMail(long ms) { }
+        @Override public void wake() { }
+        @Override public void close() { }
+        @Override public void send(byte[] m) throws ForwardException {
+            if (!sendErrors.isEmpty()) {
+                throw sendErrors.pop();
+            }
+            sent.add(m);
+        }
+        @Override public void onState(State s, String d) { }
+        @Override public void onEvent(Level l, String t) { events.add(t); }
+    }
+
+    @TempDir File dir;
+    Fake fake;
+    Settings settings;
+    RecipientKey key;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        fake = new Fake();
+        settings = TestData.settings();
+        key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
+    }
+
+    /** Each call simulates a restart: a new engine that knows only what is on disk. */
+    int sync() throws Exception {
+        return new ForwardingEngine(settings, key, store(), fake, fake, fake).syncOnce();
+    }
+
+    StateStore store() throws IOException {
+        return new StateStore(new File(dir, "state"));
+    }
+
+    static ForwardException refusal(Kind k) {
+        return new ForwardException(k, "refused", new Exception("server"));
+    }
+
+    @Test
+    void forwardsOnlyNewMailOnceAcrossRestarts() throws Exception {
+        fake.add(1, 10);
+        fake.add(2, 20);
+        assertEquals(0, sync());
+        fake.add(5, 30);
+        fake.add(6, 40);
+        assertEquals(2, sync());
+        assertEquals(0, sync());
+        assertEquals(List.of(5L, 6L), fake.fetched);
+    }
+
+    @Test
+    void networkFailureKeepsMessageQueued() throws Exception {
+        sync();
+        fake.add(1, 10);
+        for (int i = 0; i < 20; i++) {
+            fake.sendErrors.add(refusal(Kind.NETWORK));
+            assertThrows(ForwardException.class, this::sync);
+        }
+        assertEquals(1, sync());
+        assertTrue(store().failures().isEmpty());
+    }
+
+    @Test
+    void repeatedTemporaryRefusalIsEventuallyListedAndCanBeRetried() throws Exception {
+        sync();
+        fake.add(1, 10);
+        fake.add(2, 20);
+        for (int i = 1; i < ForwardingEngine.MAX_TRANSIENT_ATTEMPTS; i++) {
+            fake.sendErrors.add(refusal(Kind.TRANSIENT));
+            assertThrows(ForwardException.class, this::sync);
+        }
+        fake.sendErrors.add(refusal(Kind.TRANSIENT));
+        assertEquals(1, sync());
+        assertEquals(1, store().failures().size());
+        assertEquals(0, sync());
+        store().retryFailures();
+        assertEquals(1, sync());
+        assertTrue(store().failures().isEmpty());
+        assertEquals(2, store().lastUid());
+    }
+
+    @Test
+    void oneBadMessageDoesNotBlockOthersButManyPauseEverything() throws Exception {
+        sync();
+        for (int i = 1; i <= 5; i++) {
+            fake.add(i, i);
+        }
+        fake.sendErrors.add(refusal(Kind.MESSAGE));
+        assertEquals(4, sync());
+        for (int i = 6; i <= 10; i++) {
+            fake.add(i, i);
+            fake.sendErrors.add(refusal(Kind.MESSAGE));
+        }
+        assertEquals(Kind.CONFIG, assertThrows(ForwardException.class, this::sync).kind());
+        assertEquals(7, store().lastUid(), "messages 8 to 10 must stay queued");
+    }
+
+    @Test
+    void unusableKeyMeansNothingIsFetchedOrSent() throws Exception {
+        sync();
+        fake.add(1, 10);
+        settings.requirePostQuantum = true;
+        RecipientKey good = key;
+        key = RecipientKey.parse(TestKeys.resource("rfc9580-A.3-public.asc"));
+        assertEquals(Kind.CONFIG, assertThrows(ForwardException.class, this::sync).kind());
+        assertTrue(fake.sent.isEmpty() && fake.fetched.isEmpty());
+        key = good;
+        assertEquals(1, sync());
+    }
+
+    @Test
+    void renumberedMailboxContinuesByArrivalTime() throws Exception {
+        sync();
+        fake.add(1, 1000);
+        assertEquals(1, sync());
+        fake.box.clear();
+        fake.validity = 8;
+        fake.add(50, 500);
+        fake.add(51, 1000);
+        fake.add(52, 2000);
+        assertEquals(2, sync());
+        assertEquals(List.of(1L, 51L, 52L), fake.fetched);
+    }
+
+    @Test
+    void failedCleanupDoesNotResend() throws Exception {
+        settings.afterForward = Settings.AfterForward.MOVE;
+        settings.moveFolder = "Done";
+        sync();
+        fake.add(1, 10);
+        assertEquals(1, sync());
+        assertEquals(0, sync());
+        assertEquals(List.of(1L), fake.moved);
+    }
+
+    @Test
+    void oversizedAndLoopingMessagesAreNotSent() throws Exception {
+        sync();
+        fake.box.put(1L, new MailSource.Incoming(1, 26L << 20, 1));
+        assertEquals(0, sync());
+        assertTrue(store().failures().get(0).reason.contains("larger"));
+        fake.content = ("X-CipherForward-Trace: " + store().installId() + "\r\n\r\nx").getBytes();
+        fake.add(2, 2);
+        assertEquals(0, sync());
+        assertTrue(fake.sent.isEmpty());
+        assertEquals(2, store().lastUid());
+    }
+}

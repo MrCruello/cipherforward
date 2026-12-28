@@ -1,0 +1,236 @@
+package org.cipherforward.core.engine;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+
+import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.user.GreenMailUser;
+import com.icegreen.greenmail.util.GreenMail;
+import com.icegreen.greenmail.util.ServerSetup;
+import jakarta.mail.Flags;
+import jakarta.mail.internet.MimeBodyPart;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
+
+import org.cipherforward.core.ForwardException;
+import org.cipherforward.core.ForwardException.Kind;
+import org.cipherforward.core.TestData;
+import org.cipherforward.core.TestKeys;
+import org.cipherforward.core.config.Settings;
+import org.cipherforward.core.mail.Credentials;
+import org.cipherforward.core.pgp.RecipientKey;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Real IMAP and SMTP over TLS against a local server. */
+@Timeout(60)
+class EndToEndTest {
+    @TempDir static File tls;
+    @TempDir File dir;
+    static final List<String> LOG = new CopyOnWriteArrayList<>();
+    static final EngineListener LISTENER = new EngineListener() {
+        @Override public void onState(State s, String d) { }
+        @Override public void onEvent(Level l, String t) { LOG.add(t); }
+    };
+
+    GreenMail server;
+    GreenMailUser watched;
+    Settings settings;
+    RecipientKey key;
+
+    @BeforeAll
+    static void certificate() throws Exception {
+        String tool = System.getProperty("java.home") + "/bin/keytool";
+        String ks = new File(tls, "ks.p12").getPath();
+        run(tool, "-genkeypair", "-alias", "k", "-keyalg", "RSA", "-dname", "CN=localhost", "-ext",
+            "san=dns:localhost", "-keystore", ks, "-storetype", "PKCS12", "-storepass", "changeit");
+        run(tool, "-exportcert", "-rfc", "-alias", "k", "-keystore", ks, "-storepass", "changeit", "-file",
+            new File(tls, "ca.pem").getPath());
+        System.setProperty("greenmail.tls.keystore.file", ks);
+        System.setProperty("greenmail.tls.keystore.password", "changeit");
+    }
+
+    static void run(String... cmd) throws Exception {
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes());
+        assertEquals(0, p.waitFor(), out);
+    }
+
+    @BeforeEach
+    void start() throws Exception {
+        server = new GreenMail(new ServerSetup[] {
+            new ServerSetup(0, "localhost", ServerSetup.PROTOCOL_IMAPS),
+            new ServerSetup(0, "localhost", ServerSetup.PROTOCOL_SMTPS)});
+        server.start();
+        watched = server.setUser("watched@example.org", "watched@example.org", "pw");
+        server.setUser("safe@example.net", "safe@example.net", "pw2");
+        settings = TestData.settings();
+        settings.imapPort = server.getImaps().getPort();
+        settings.smtpPort = server.getSmtps().getPort();
+        settings.caFile = new File(tls, "ca.pem").getPath();
+        key = RecipientKey.parse(TestKeys.resource("rfc9980-A.4.2-public.asc"));
+        LOG.clear();
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop();
+    }
+
+    ForwardingEngine engine(String password) throws Exception {
+        return new ForwardingEngine(settings, new Credentials(password, ""), key,
+            new StateStore(new File(dir, "state")), LISTENER);
+    }
+
+    void deliver(String raw) throws Exception {
+        watched.deliver(new MimeMessage(null, new ByteArrayInputStream(raw.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    MailFolder folder(String user) throws Exception {
+        return server.getManagers().getImapHostManager().getInbox(server.getUserManager().getUser(user));
+    }
+
+    static void await(BooleanSupplier c) throws Exception {
+        for (long end = System.currentTimeMillis() + 20_000; !c.getAsBoolean(); Thread.sleep(20)) {
+            assertTrue(System.currentTimeMillis() < end, "timed out; log: " + LOG);
+        }
+    }
+
+    MimeMessage decrypted(int index) throws Exception {
+        MimeMessage outer = folder("safe@example.net").getMessages().get(index).getMimeMessage();
+        MimeMultipart mp = (MimeMultipart) outer.getContent();
+        byte[] inner = TestKeys.decrypt(TestKeys.secret(TestKeys.resource("rfc9980-A.4.1-private.asc")),
+            mp.getBodyPart(1).getInputStream().readAllBytes());
+        return new MimeMessage(null, new ByteArrayInputStream(inner));
+    }
+
+    @Test
+    void forwardsNewMailEncryptedAndLeavesOriginalUntouched() throws Exception {
+        deliver("Subject: old\r\n\r\nold mail");
+        assertEquals(0, engine("pw").syncOnce());
+        deliver("From: bob@example.com\r\nSubject: Caf\u00e9\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            + "Content-Transfer-Encoding: 8bit\r\n\r\n.leading dot\r\nna\u00efve \u20ac\r\n");
+        assertEquals(1, engine("pw").syncOnce());
+        assertEquals(0, engine("pw").syncOnce());
+
+        assertEquals(1, folder("safe@example.net").getMessageCount());
+        MimeMessage inner = decrypted(0);
+        assertEquals("Caf\u00e9", inner.getSubject());
+        MimeBodyPart body = (MimeBodyPart) ((MimeMultipart) inner.getContent()).getBodyPart(1);
+        assertEquals(".leading dot\r\nna\u00efve \u20ac",
+            new String(body.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim());
+        folder("watched@example.org").getMessages()
+            .forEach(m -> assertFalse(m.getFlags().contains(Flags.Flag.SEEN)));
+        assertFalse(LOG.toString().contains("Caf"), "the log must not contain subjects");
+    }
+
+    @Test
+    void watcherReactsToPushAndSurvivesServerRestart() throws Exception {
+        ForwardingEngine e = engine("pw");
+        Thread t = new Thread(e::run);
+        t.start();
+        await(() -> LOG.toString().contains("Started watching"));
+        deliver("Subject: one\r\n\r\n1");
+        await(() -> LOG.toString().contains("#1 was encrypted"));
+
+        // Drops every connection. GreenMail also forgets all mail, so the mailbox gets a new UIDVALIDITY.
+        server.reset();
+        watched = server.setUser("watched@example.org", "watched@example.org", "pw");
+        server.setUser("safe@example.net", "safe@example.net", "pw2");
+        settings.imapPort = server.getImaps().getPort();
+        settings.smtpPort = server.getSmtps().getPort();
+        deliver("Subject: two\r\n\r\n2");
+        await(() -> {
+            e.checkNow();
+            try {
+                return folder("safe@example.net").getMessageCount() == 1;
+            } catch (Exception x) {
+                throw new IllegalStateException(x);
+            }
+        });
+        assertEquals("two", decrypted(0).getSubject());
+        e.stop();
+        t.join(10_000);
+        assertFalse(t.isAlive());
+    }
+
+    /** Mail arriving in the instant before IDLE starts must not wait for the next refresh. */
+    @Test
+    void noticesMailThatArrivesJustBeforeWaiting() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger delivered = new java.util.concurrent.atomic.AtomicInteger();
+        EngineListener racing = new EngineListener() {
+            @Override public void onState(State s, String d) {
+                if (s == State.WATCHING && delivered.get() < 5) {
+                    try {
+                        deliver("Subject: r" + delivered.incrementAndGet() + "\r\n\r\nx");
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+            @Override public void onEvent(Level l, String t) { LOG.add(t); }
+        };
+        ForwardingEngine e = new ForwardingEngine(settings, new Credentials("pw", ""), key,
+            new StateStore(new File(dir, "state")), racing);
+        Thread t = new Thread(e::run);
+        t.start();
+        await(() -> LOG.toString().contains("#5 was encrypted"));
+        e.stop();
+        t.join(10_000);
+        assertFalse(t.isAlive());
+    }
+
+    @Test
+    void marksReadOrMoves() throws Exception {
+        settings.afterForward = Settings.AfterForward.MARK_READ;
+        engine("pw").syncOnce();
+        deliver("Subject: a\r\n\r\na");
+        assertEquals(1, engine("pw").syncOnce());
+        assertTrue(folder("watched@example.org").getMessages().get(0).getFlags().contains(Flags.Flag.SEEN));
+        settings.afterForward = Settings.AfterForward.MOVE;
+        settings.moveFolder = "Forwarded";
+        deliver("Subject: b\r\n\r\nb");
+        assertEquals(1, engine("pw").syncOnce());
+        assertEquals(1, server.getManagers().getImapHostManager().getFolder(watched, "Forwarded").getMessageCount());
+    }
+
+    @Test
+    void reportsWrongPasswordAndUntrustedCertificate() throws Exception {
+        engine("pw").testConnections();
+        engine("pw").sendTestMessage();
+        assertEquals(1, folder("safe@example.net").getMessageCount());
+        assertEquals(Kind.AUTH, assertThrows(ForwardException.class, () -> engine("bad").testConnections()).kind());
+        settings.caFile = "";
+        ForwardException e = assertThrows(ForwardException.class, () -> engine("pw").testConnections());
+        assertTrue(e.getMessage().contains("secure"), e.getMessage());
+        // Right CA, wrong host name.
+        settings.caFile = new File(tls, "ca.pem").getPath();
+        settings.imapHost = "127.0.0.1";
+        assertThrows(ForwardException.class, () -> engine("pw").testConnections());
+    }
+
+    @Test
+    void refusesServersWithoutStartTls() throws Exception {
+        GreenMail plain = new GreenMail(new ServerSetup(0, "localhost", ServerSetup.PROTOCOL_IMAP));
+        plain.start();
+        try {
+            plain.setUser("watched@example.org", "watched@example.org", "pw");
+            settings.imapPort = plain.getImap().getPort();
+            settings.imapSecurity = Settings.Security.STARTTLS;
+            assertThrows(ForwardException.class, () -> engine("pw").testConnections());
+        } finally {
+            plain.stop();
+        }
+    }
+}

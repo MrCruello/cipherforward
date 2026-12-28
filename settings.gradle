@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.PREFER_SETTINGS
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'cipherforward'
+include 'core', 'desktop'
+// The Android module needs an Android SDK; the desktop build should not.
+def localProps = new File(rootDir, 'local.properties')
+if (System.getenv('ANDROID_HOME') || (localProps.exists() && localProps.text.contains('sdk.dir'))) {
+    include 'android'
+}

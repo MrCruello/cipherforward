@@ -1,0 +1,98 @@
+plugins {
+    id 'application'
+    id 'edu.sc.seis.launch4j' version '3.0.6'
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+dependencies {
+    implementation project(':core')
+    implementation 'com.formdev:flatlaf:3.6'
+    implementation 'net.java.dev.jna:jna-platform:5.17.0'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+application { mainClass = 'org.cipherforward.desktop.Main' }
+test { useJUnitPlatform() }
+
+// One runnable file for every operating system.
+tasks.register('fatJar', Jar) {
+    archiveBaseName = 'cipherforward'
+    archiveVersion = ''
+    destinationDirectory = layout.buildDirectory.dir('dist')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest {
+        attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version,
+            'Multi-Release': 'true', 'Enable-Native-Access': 'ALL-UNNAMED'
+    }
+    from sourceSets.main.output
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    dependsOn configurations.runtimeClasspath
+    // Signature files of the merged jars no longer match; module descriptors would conflict.
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', '**/module-info.class', 'META-INF/INDEX.LIST'
+}
+assemble.dependsOn 'fatJar'
+
+// ---- Windows. Works on any system: ./gradlew :desktop:windowsZip -PwindowsJdk=<unpacked Windows JDK 21>
+
+tasks.register('iconPng', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.cipherforward.desktop.IconWriter'
+    systemProperty 'java.awt.headless', 'true'
+    def ico = layout.buildDirectory.file('icon/cipherforward.ico')
+    args ico.get().asFile.path
+    outputs.file ico
+}
+
+launch4j {
+    mainClassName = application.mainClass.get()
+    outfile = 'CipherForward.exe'
+    headerType = 'gui'
+    icon = layout.buildDirectory.file('icon/cipherforward.ico').get().asFile.path
+    jarTask = tasks.fatJar
+    bundledJrePath = 'jre'
+    requires64Bit = true
+    jreMinVersion = '21'
+    jvmOptions = ['-Dcipherforward.exe="%EXEFILE%"']
+    productName = 'CipherForward'
+    fileDescription = 'CipherForward'
+    companyName = 'CipherForward'
+    copyright = 'CipherForward'
+    version = project.version
+    textVersion = project.version
+}
+tasks.named('createExe') { dependsOn 'iconPng' }
+
+def runtimeModules = 'java.base,java.desktop,java.logging,java.naming,java.security.sasl,java.sql,' +
+    'jdk.accessibility,jdk.crypto.ec,jdk.crypto.mscapi,jdk.localedata,jdk.unsupported'
+
+tasks.register('windowsRuntime', Exec) {
+    def jdk = providers.gradleProperty('windowsJdk').getOrElse('')
+    def out = layout.buildDirectory.dir('windows-jre').get().asFile
+    inputs.property 'jdk', jdk
+    inputs.property 'modules', runtimeModules
+    outputs.dir out
+    // jlink insists on creating its output folder itself.
+    doFirst { out.deleteDir() }
+    commandLine "${System.getProperty('java.home')}/bin/jlink", '--module-path', "${jdk}/jmods",
+        '--add-modules', runtimeModules, '--include-locales=en', '--strip-debug', '--no-header-files',
+        '--no-man-pages', '--compress', 'zip-6', '--output', out.path
+}
+
+tasks.register('windowsZip', Zip) {
+    dependsOn 'createExe', 'windowsRuntime'
+    archiveFileName = 'CipherForward-windows-x64.zip'
+    destinationDirectory = layout.buildDirectory.dir('dist')
+    into 'CipherForward'
+    from(layout.buildDirectory.dir('launch4j')) { include 'CipherForward.exe', 'lib/**' }
+    from(layout.buildDirectory.dir('windows-jre')) { into 'jre' }
+    from(rootProject.file('README.md'))
+}

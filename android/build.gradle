@@ -1,0 +1,47 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace = 'org.cipherforward.android'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'org.cipherforward.android'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = project.version
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    packaging {
+        resources {
+            // Duplicate notices and Java-9 metadata from the libraries. META-INF/services and the mail
+            // provider files must stay.
+            excludes += ['META-INF/versions/**', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/native-image/**',
+                'META-INF/DEPENDENCIES']
+        }
+    }
+    // The official RFC sample keys, shared with the core tests.
+    sourceSets.androidTest.assets.srcDirs += '../core/src/test/resources'
+    lint {
+        abortOnError = true
+        // Server-side and build-time classes inside the mail library that are never loaded.
+        disable 'InvalidPackage', 'GradleDependency', 'AndroidGradlePluginVersion', 'NewerVersionAvailable'
+    }
+}
+dependencies {
+    implementation project(':core')
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'androidx.work:work-runtime:2.11.0'
+
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+// Material and WorkManager pull different Kotlin helper versions; one is enough.
+configurations.configureEach {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}

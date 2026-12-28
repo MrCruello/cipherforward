@@ -1,0 +1,141 @@
+package org.cipherforward.core.mime;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
+import jakarta.mail.BodyPart;
+import jakarta.mail.internet.ContentType;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
+
+import org.cipherforward.core.TestData;
+import org.cipherforward.core.TestKeys;
+import org.cipherforward.core.config.Settings;
+import org.cipherforward.core.pgp.RecipientKey;
+import org.junit.jupiter.api.Test;
+
+class MimeTest {
+    private static final String ID = "0123456789abcdef0123456789abcdef";
+    private static final String ORIGINAL = "Return-Path: <alice@secret.example>\r\n"
+        + "From: =?UTF-8?Q?J=C3=BCrgen?= <alice@secret.example>\r\n"
+        + "To: watched@example.org\r\nSubject: =?UTF-8?B?R2VoZWltIOKCrA==?=\r\n"
+        + "Date: Mon, 28 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n"
+        + "Content-Type: multipart/mixed;\r\n boundary=\"orig\"\r\n\r\n"
+        + "--orig\r\nContent-Type: text/html; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+        + "<p>\u00e4 Zebra</p>\r\n--orig\r\nContent-Type: application/pdf; name=x.pdf\r\n"
+        + "Content-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--orig--\r\n";
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    private static MimeMessage parse(byte[] b) throws Exception {
+        return new MimeMessage(null, new ByteArrayInputStream(b));
+    }
+
+    static byte[] read(BodyPart p) throws Exception {
+        return p.getInputStream().readAllBytes();
+    }
+
+    private static byte[] forward(Settings s, String original) throws Exception {
+        RecipientKey key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
+        return new PgpMimeBuilder(s, key, ID).forward(new RawMessage(bytes(original)));
+    }
+
+    private static MimeMessage decrypt(byte[] outer) throws Exception {
+        MimeMultipart mp = (MimeMultipart) parse(outer).getContent();
+        return parse(TestKeys.decrypt(TestKeys.secret(TestKeys.resource("rfc9980-A.1.1-private.asc")),
+            read(mp.getBodyPart(1))));
+    }
+
+    @Test
+    void outerMessageFollowsRfc3156AndLeaksNothing() throws Exception {
+        byte[] outer = forward(TestData.settings(), ORIGINAL);
+        MimeMessage m = parse(outer);
+        ContentType ct = new ContentType(m.getContentType());
+        assertTrue(ct.match("multipart/encrypted"));
+        assertEquals("application/pgp-encrypted", ct.getParameter("protocol"));
+        MimeMultipart mp = (MimeMultipart) m.getContent();
+        assertEquals(2, mp.getCount());
+        assertTrue(mp.getBodyPart(0).isMimeType("application/pgp-encrypted"));
+        assertEquals("Version: 1", new String(read(mp.getBodyPart(0)), StandardCharsets.US_ASCII).trim());
+        assertTrue(mp.getBodyPart(1).isMimeType("application/octet-stream"));
+        assertEquals("auto-forwarded", m.getHeader("Auto-Submitted", null));
+        assertEquals("Encrypted message", m.getSubject());
+        String text = new String(outer, StandardCharsets.ISO_8859_1);
+        for (String secret : new String[] {"alice", "secret.example", "Geheim", "R2VoZWlt", "Zebra", "x.pdf"}) {
+            assertFalse(text.contains(secret), secret);
+        }
+        for (String line : text.split("\n", -1)) {
+            assertTrue(line.isEmpty() || line.endsWith("\r"), "line ending");
+            assertTrue(line.length() <= 999, "line length");
+        }
+    }
+
+    @Test
+    void inlineModeKeepsOriginalContent() throws Exception {
+        MimeMessage inner = decrypt(forward(TestData.settings(), ORIGINAL));
+        assertEquals("Geheim \u20ac", inner.getSubject());
+        MimeMultipart mp = (MimeMultipart) inner.getContent();
+        assertEquals(2, mp.getCount());
+        String info = new String(read(mp.getBodyPart(0)), StandardCharsets.UTF_8);
+        assertTrue(info.contains("From: J\u00fcrgen <alice@secret.example>"), info);
+        assertTrue(info.contains("Subject: Geheim \u20ac"), info);
+        MimeMultipart orig = (MimeMultipart) mp.getBodyPart(1).getContent();
+        assertEquals("<p>\u00e4 Zebra</p>", new String(read(orig.getBodyPart(0)), StandardCharsets.ISO_8859_1));
+        assertArrayEquals(new byte[] {0, 1, 2, (byte) 0xff}, read(orig.getBodyPart(1)));
+    }
+
+    @Test
+    void attachModeKeepsEveryByte() throws Exception {
+        Settings s = TestData.settings();
+        s.attachOriginal = true;
+        MimeMultipart mp = (MimeMultipart) decrypt(forward(s, ORIGINAL)).getContent();
+        assertTrue(mp.getBodyPart(1).isMimeType("message/rfc822"));
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        ((jakarta.mail.internet.MimeBodyPart) mp.getBodyPart(1)).getRawInputStream().transferTo(raw);
+        assertArrayEquals(bytes(ORIGINAL), raw.toByteArray());
+    }
+
+    @Test
+    void copesWithMalformedMessages() throws Exception {
+        for (String odd : new String[] {"", "\r\n", "no headers at all", "Subject: x", "Subject: x\r\n\r\n",
+            "Subject: =?bogus?Q?x?=\r\n\r\nbody", ": empty name\r\n\r\nbody", "Subject: a\nContent-Type: text/plain\n\nunix",
+            "Content-Type: multipart/mixed\r\n\r\nno boundary", "\tleading fold\r\nSubject: y\r\n\r\nz"}) {
+            byte[] outer = forward(TestData.settings(), odd);
+            assertTrue(parse(outer).isMimeType("multipart/encrypted"));
+            assertNotNull(decrypt(outer).getContent());
+        }
+    }
+
+    @Test
+    void hostileSubjectCannotInjectHeaders() throws Exception {
+        String evil = "Subject: =?UTF-8?Q?hi=0D=0ABcc:_evil@example.org?=\r\n\r\nbody";
+        MimeMessage inner = decrypt(forward(TestData.settings(), evil));
+        assertNull(inner.getHeader("Bcc"));
+        assertEquals("hi Bcc: evil@example.org", inner.getSubject());
+    }
+
+    @Test
+    void detectsLoopsAndBounces() throws Exception {
+        String other = "fedcba9876543210fedcba9876543210";
+        RawMessage own = new RawMessage(forward(TestData.settings(), ORIGINAL));
+        assertTrue(PgpMimeBuilder.isLoop(own, ID));
+        assertFalse(PgpMimeBuilder.isLoop(own, other));
+        assertFalse(PgpMimeBuilder.isLoop(new RawMessage(bytes(ORIGINAL)), ID));
+
+        // A loop through a second installation still carries the first one's id.
+        RawMessage relayed = new RawMessage(new PgpMimeBuilder(TestData.settings(),
+            RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc")), other).forward(own));
+        assertTrue(PgpMimeBuilder.isLoop(relayed, ID));
+        assertTrue(PgpMimeBuilder.isLoop(relayed, other));
+
+        String bounce = "Return-Path: <>\r\nContent-Type: multipart/report; boundary=b\r\n\r\n--b\r\n\r\nfailed\r\n"
+            + "--b\r\nContent-Type: message/rfc822\r\n\r\n" + PgpMimeBuilder.TRACE_HEADER + ": " + ID + "\r\n\r\n--b--";
+        assertTrue(PgpMimeBuilder.isLoop(new RawMessage(bytes(bounce)), ID));
+        assertFalse(PgpMimeBuilder.isLoop(new RawMessage(bytes(bounce)), other));
+    }
+}

@@ -1,0 +1,149 @@
+package org.cipherforward.core.engine;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.TreeMap;
+
+import org.cipherforward.core.mime.PgpMimeBuilder;
+
+/** Remembers which messages were handled. Every change is on disk before the method returns. */
+public final class StateStore {
+    public static final class Failure {
+        public final long uid;
+        public final String reason;
+        public final boolean retryRequested;
+
+        Failure(long uid, String reason, boolean retryRequested) {
+            this.uid = uid;
+            this.reason = reason;
+            this.retryRequested = retryRequested;
+        }
+    }
+
+    private final File file;
+    private final Properties p = new Properties();
+
+    public StateStore(File file) throws IOException {
+        this.file = file;
+        if (file.exists()) {
+            try (InputStream in = new FileInputStream(file)) {
+                p.load(in);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("The state file is damaged: " + file, e);
+            }
+        }
+        if (p.getProperty("install.id") == null) {
+            p.setProperty("install.id", PgpMimeBuilder.randomToken());
+            save();
+        }
+    }
+
+    public synchronized String installId() {
+        return p.getProperty("install.id");
+    }
+
+    /** Identifies the watched folder, so that switching accounts starts afresh. */
+    public synchronized String mailbox() {
+        return p.getProperty("mailbox", "");
+    }
+
+    public synchronized long uidValidity() {
+        return number("uid.validity");
+    }
+
+    public synchronized long lastUid() {
+        return number("uid.last");
+    }
+
+    /** Arrival time of the newest handled message, or of the baseline. */
+    public synchronized long lastReceivedAt() {
+        return number("received.last");
+    }
+
+    public synchronized long attempts(long uid) {
+        return number("attempt.uid") == uid ? number("attempt.count") : 0;
+    }
+
+    private long number(String key) {
+        try {
+            return Long.parseLong(p.getProperty(key, "0"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    synchronized void startFrom(String mailbox, long uidValidity, long uid, long receivedAt) throws IOException {
+        p.setProperty("mailbox", mailbox);
+        p.setProperty("uid.validity", String.valueOf(uidValidity));
+        p.setProperty("uid.last", String.valueOf(uid));
+        p.setProperty("received.last", String.valueOf(receivedAt));
+        p.keySet().removeIf(k -> k.toString().matches("(failed|retry|attempt)\\..*"));
+        save();
+    }
+
+    synchronized void markDone(long uid, long receivedAt) throws IOException {
+        if (uid > lastUid()) {
+            p.setProperty("uid.last", String.valueOf(uid));
+            p.setProperty("received.last", String.valueOf(receivedAt > 0 ? receivedAt : lastReceivedAt()));
+        }
+        p.remove("failed." + uid);
+        p.remove("retry." + uid);
+        p.remove("attempt.uid");
+        p.remove("attempt.count");
+        save();
+    }
+
+    synchronized void markFailed(long uid, long receivedAt, String reason) throws IOException {
+        markDone(uid, receivedAt);
+        p.setProperty("failed." + uid, reason);
+        save();
+    }
+
+    synchronized void countAttempt(long uid) throws IOException {
+        p.setProperty("attempt.count", String.valueOf(attempts(uid) + 1));
+        p.setProperty("attempt.uid", String.valueOf(uid));
+        save();
+    }
+
+    public synchronized List<Failure> failures() {
+        Map<Long, Failure> sorted = new TreeMap<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("failed.")) {
+                long uid = Long.parseLong(k.substring(7));
+                sorted.put(uid, new Failure(uid, p.getProperty(k), p.getProperty("retry." + uid) != null));
+            }
+        }
+        return new ArrayList<>(sorted.values());
+    }
+
+    /** Queues all failed messages for another try at the next check. */
+    public synchronized void retryFailures() throws IOException {
+        for (Failure f : failures()) {
+            p.setProperty("retry." + f.uid, "true");
+        }
+        save();
+    }
+
+    public synchronized void forgetFailures() throws IOException {
+        p.keySet().removeIf(k -> k.toString().startsWith("failed.") || k.toString().startsWith("retry."));
+        save();
+    }
+
+    private void save() throws IOException {
+        File tmp = new File(file.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            p.store(out, null);
+            out.getFD().sync();
+        }
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+}

@@ -1,0 +1,38 @@
+# CipherForward server configuration (UTF-8). Relative paths start at this file's folder.
+
+imap.host=imap.example.org
+imap.port=993
+# TLS or STARTTLS
+imap.security=TLS
+imap.user=me@example.org
+imap.folder=INBOX
+# Or set the environment variable CIPHERFORWARD_IMAP_PASSWORD instead.
+imap.password-file=imap-password.txt
+
+smtp.host=smtp.example.org
+smtp.port=465
+smtp.security=TLS
+smtp.from=me@example.org
+# Only if they differ from the IMAP login:
+#smtp.user=
+#smtp.password-file=
+
+forward.to=safe@example.net
+# The recipient's OpenPGP public key.
+pgp.key-file=recipient.asc
+# true: refuse to send unless the key is post-quantum
+forward.require-post-quantum=false
+forward.subject=Encrypted message
+# true: attach the untouched original as an .eml file
+forward.attach-original=false
+forward.max-message-mb=25
+
+# NOTHING, MARK_READ or MOVE
+after.action=NOTHING
+#after.move-folder=Forwarded
+
+# Used only if the server has no push support (IMAP IDLE).
+poll.minutes=5
+# Extra CA certificate for self-hosted servers.
+#tls.ca-file=ca.pem
+data.dir=cipherforward-data
