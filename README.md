@@ -62,6 +62,17 @@ in particular uses a different, incompatible post-quantum format.
 - Spam that lands in the watched folder is forwarded too. Watching another folder and using server-side rules
   lets you choose what is forwarded.
 
+### If the recipient sees "BEGIN PGP MESSAGE"
+
+CipherForward always sends PGP/MIME (RFC 3156), never inline PGP. A mail program that cannot decrypt a message may
+show the encrypted text as if it were inline.
+
+1. Compare the fingerprint in CipherForward with the one the recipient's mail program shows for that address. In
+   Proton Mail, the key must belong to the destination address itself.
+2. Look at the top `Content-Type` in the headers of the received message. It should be `multipart/encrypted`.
+3. In the desktop app, *Activity*, *Save last sent message* saves the encrypted message exactly as it was sent
+   (up to 1 MB, since the app was started). If it differs from what arrived, a mail server on the way changed it.
+
 ## Build
 
 Needs JDK 21. The Android module is included when `ANDROID_HOME` is set.
@@ -70,7 +81,7 @@ Needs JDK 21. The Android module is included when `ANDROID_HOME` is set.
     ./gradlew :desktop:fatJar            # desktop/build/dist/cipherforward.jar
     ./gradlew :android:assembleDebug     # android/build/outputs/apk/debug
     ./gradlew :desktop:windowsZip -PwindowsJdk=/path/to/windows-jdk-21
-    interop/run.sh                       # decrypts the output with ProtonMail's library and GnuPG
+    interop/run.sh                       # decrypts the output with Proton's libraries and GnuPG
 
 `.github/workflows/build.yml` does all of this on GitHub and also produces a Windows `.msi` installer. For a version
 tag it signs the Android app and prepares a draft release; see [RELEASING.md](RELEASING.md).

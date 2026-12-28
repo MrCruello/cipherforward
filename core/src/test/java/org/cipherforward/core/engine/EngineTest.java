@@ -101,6 +101,18 @@ class EngineTest {
     }
 
     @Test
+    void remembersOnlyWhatWasReallySent() throws Exception {
+        StateStore state = store();
+        fake.sendErrors.add(refusal(Kind.NETWORK));
+        ForwardingEngine engine = new ForwardingEngine(settings, key, state, fake, fake, fake);
+        assertThrows(ForwardException.class, engine::sendTestMessage);
+        assertNull(state.lastSent());
+        engine.sendTestMessage();
+        assertArrayEquals(fake.sent.get(0), state.lastSent());
+        assertNull(store().lastSent(), "kept in memory only");
+    }
+
+    @Test
     void networkFailureKeepsMessageQueued() throws Exception {
         sync();
         fake.add(1, 10);

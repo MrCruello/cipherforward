@@ -29,8 +29,12 @@ public final class StateStore {
         }
     }
 
+    private static final int MAX_REMEMBERED_BYTES = 1024 * 1024;
+
     private final File file;
     private final Properties p = new Properties();
+    /** In memory only. */
+    private byte[] lastSent;
 
     public StateStore(File file) throws IOException {
         this.file = file;
@@ -49,6 +53,16 @@ public final class StateStore {
 
     public synchronized String installId() {
         return p.getProperty("install.id");
+    }
+
+    /** Keeps the encrypted message as it was handed to the server, unless it is large. */
+    synchronized void rememberSent(byte[] message) {
+        lastSent = message.length <= MAX_REMEMBERED_BYTES ? message : null;
+    }
+
+    /** The last message sent since the app was started, to compare it with what arrived; null if there is none. */
+    public synchronized byte[] lastSent() {
+        return lastSent;
     }
 
     /** Identifies the watched folder, so that switching accounts starts afresh. */

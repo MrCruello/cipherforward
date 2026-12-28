@@ -8,3 +8,4 @@ local.properties
 *.b64
 .idea/
 *.iml
+node_modules/

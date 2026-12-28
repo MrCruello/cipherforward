@@ -2,7 +2,7 @@ CipherForward watches an IMAP mailbox and forwards new mail as PGP/MIME, encrypt
 
 | System | File |
 |---|---|
-| Windows 10/11 (64-bit), installer | `CipherForward-1.0.0.msi` |
+| Windows 10/11 (64-bit), installer | `CipherForward-1.0.1.msi` |
 | Windows 10/11 (64-bit), no installation | `CipherForward-windows-x64.zip` |
 | Android 8.0 or newer | `cipherforward.apk` |
 | Any system with Java 17 or newer | `cipherforward.jar` |

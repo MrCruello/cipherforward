@@ -99,6 +99,7 @@ final class MainWindow implements EngineListener {
 
     private final JList<String> activity = new JList<>();
     private final JLabel failures = new JLabel();
+    private final JButton saveSent = new JButton("Save last sent message...");
     private final JButton retry = new JButton("Retry failed");
     private final JButton forget = new JButton("Clear failed");
 
@@ -319,8 +320,30 @@ final class MainWindow implements EngineListener {
             }
         }));
         forget.addActionListener(e -> background(() -> profile.state().forgetFailures()));
-        p.add(line(failures, retry, forget), BorderLayout.SOUTH);
+        saveSent.setToolTipText("The encrypted message exactly as it was sent, to compare it with what arrived");
+        saveSent.addActionListener(e -> saveLastSent());
+        p.add(line(failures, retry, forget, saveSent), BorderLayout.SOUTH);
         return p;
+    }
+
+    private void saveLastSent() {
+        byte[] message = profile.state().lastSent();
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("last-sent.eml"));
+        if (message == null || chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File target = chooser.getSelectedFile();
+        if (target.exists() && JOptionPane.showConfirmDialog(frame, "Replace " + target.getName() + "?",
+            "CipherForward", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            return;
+        }
+        try {
+            Files.write(target.toPath(), message);
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(frame, "The file could not be saved: " + e.getMessage(), "CipherForward",
+                JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private JComponent footer() {
@@ -646,6 +669,7 @@ final class MainWindow implements EngineListener {
 
     private void refreshActivity() {
         activity.setListData(profile.log().recent().toArray(new String[0]));
+        saveSent.setEnabled(profile.state().lastSent() != null);
         List<StateStore.Failure> failed = profile.state().failures();
         failures.setText(failed.isEmpty() ? "No failed messages" : failed.size() + " could not be forwarded");
         retry.setEnabled(!failed.isEmpty());

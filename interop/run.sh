@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that independent OpenPGP programs can decrypt what CipherForward encrypts.
-# Needs JDK, Go and GnuPG.
+# Needs JDK, Go, Node.js and GnuPG.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); export GNUPGHOME="$work/gnupg"; mkdir -m 700 "$GNUPGHOME"
@@ -24,11 +24,21 @@ for p in "${pairs[@]}"; do
 done
 for alg in rsa3072 future-default; do enc+=("$work/$alg.pub" "$work/plain" "$work/$alg.msg"); done
 
+(cd interop && npm ci --silent --no-audit --no-fund && node openpgpjs.mjs generate "$work")
+js=()
+for alg in js-v4-curve25519 js-v6-curve25519 js-v6-pqc; do
+  enc+=("$work/$alg.pub" "$work/plain" "$work/$alg.msg"); js+=("$work/$alg.sec" "$work/$alg.msg")
+done
+# The first four RFC keys; OpenPGP.js does not know the larger post-quantum algorithms.
+js+=("${dec[@]:0:8}")
+
 cp=$(./gradlew -q :core:testClasspath 2>/dev/null | sed -n 's/^CP=//p')
 java -cp "$cp" org.cipherforward.core.InteropTool "${enc[@]}"
 
 echo "== ProtonMail go-crypto (v6 and post-quantum)"
 (cd interop && go run . "$work/plain" "${dec[@]}")
+echo "== OpenPGP.js (v4, v6 and post-quantum)"
+(cd interop && node openpgpjs.mjs decrypt "$work/plain" "${js[@]}")
 echo "== GnuPG (v4 classical)"
 for alg in rsa3072 future-default; do
   gpg --batch -q -d "$work/$alg.msg" 2>/dev/null | cmp - "$work/plain" && echo "ok   $alg"

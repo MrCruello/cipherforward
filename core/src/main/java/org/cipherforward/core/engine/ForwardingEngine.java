@@ -82,7 +82,7 @@ public final class ForwardingEngine {
     public void sendTestMessage() throws ForwardException {
         requireUsableSetup();
         try {
-            sender.send(builder.testMessage());
+            send(builder.testMessage());
         } finally {
             closeAll();
         }
@@ -282,7 +282,7 @@ public final class ForwardingEngine {
                     + "app sent.");
                 return false;
             }
-            sender.send(builder.forward(raw));
+            send(builder.forward(raw));
             state.markDone(m.uid, m.receivedAt);
             refusalsInARow = 0;
             listener.onEvent(Level.INFO, label(m) + " was encrypted and forwarded ("
@@ -298,6 +298,11 @@ public final class ForwardingEngine {
         }
         afterForward(m);
         return true;
+    }
+
+    private void send(byte[] message) throws ForwardException {
+        sender.send(message);
+        state.rememberSent(message);
     }
 
     private void tooLarge(long size) throws ForwardException {

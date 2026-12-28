@@ -66,6 +66,15 @@ class MimeTest {
         assertEquals("auto-forwarded", m.getHeader("Auto-Submitted", null));
         assertEquals("Encrypted message", m.getSubject());
         String text = new String(outer, StandardCharsets.ISO_8859_1);
+        assertTrue(text.matches("(?s)\\A.*?\r\nMIME-Version: 1\\.0\r\n.*"), "MIME version");
+        assertTrue(text.chars().allMatch(c -> c < 127), "7-bit only");
+        // The only OpenPGP data is the whole second part.
+        String block = new String(read(mp.getBodyPart(1)), StandardCharsets.US_ASCII).trim();
+        assertTrue(block.startsWith("-----BEGIN PGP MESSAGE-----\r\n") && block.endsWith("-----END PGP MESSAGE-----"));
+        assertEquals(text.indexOf("BEGIN PGP"), text.lastIndexOf("BEGIN PGP"));
+        for (int i = 0; i < 2; i++) {
+            assertNull(mp.getBodyPart(i).getHeader("Content-Transfer-Encoding"));
+        }
         for (String secret : new String[] {"alice", "secret.example", "Geheim", "R2VoZWlt", "Zebra", "x.pdf"}) {
             assertFalse(text.contains(secret), secret);
         }
