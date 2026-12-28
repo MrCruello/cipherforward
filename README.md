@@ -72,7 +72,8 @@ Needs JDK 21. The Android module is included when `ANDROID_HOME` is set.
     ./gradlew :desktop:windowsZip -PwindowsJdk=/path/to/windows-jdk-21
     interop/run.sh                       # decrypts the output with ProtonMail's library and GnuPG
 
-`.github/workflows/build.yml` does all of this on GitHub and also produces a Windows `.msi` installer.
+`.github/workflows/build.yml` does all of this on GitHub and also produces a Windows `.msi` installer. For a version
+tag it signs the Android app and prepares a draft release; see [RELEASING.md](RELEASING.md).
 
 ## License
 
