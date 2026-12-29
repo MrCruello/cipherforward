@@ -30,9 +30,29 @@ class SettingsTest {
     }
 
     @Test
+    void settingsFromVersion21EraseNothingAndHideTheSubject() {
+        Properties old = TestData.settings().toProperties();
+        old.remove("forward.keep-subject");
+        Settings s = Settings.fromProperties(old);
+        assertFalse(s.keepSubject || s.afterForward.erases());
+        s.keepSubject = true;
+        s.afterForward = Settings.AfterForward.DELETE;
+        s = Settings.fromProperties(s.toProperties());
+        assertTrue(s.keepSubject && s.afterForward == Settings.AfterForward.DELETE);
+        assertTrue(s.problems().isEmpty());
+        for (String trash : new String[] {"Trash", "INBOX.Trash", "[Gmail]/Bin", "Papierkorb"}) {
+            s.imapFolder = trash;
+            assertEquals(1, s.problems().size(), trash);
+        }
+        s.imapFolder = "Trash talk";
+        assertTrue(s.problems().isEmpty());
+    }
+
+    @Test
     void typosInSecurityOptionsAreErrorsNotDefaults() {
         for (String[] kv : new String[][] {{"forward.require-post-quantum", "yes"}, {"imap.security", "none"},
-            {"imap.port", "x"}, {"forward.format", "D"}}) {
+            {"imap.port", "x"}, {"forward.format", "D"}, {"forward.keep-subject", "no"},
+            {"after.action", "ERASE"}}) {
             Properties p = new Properties();
             p.setProperty(kv[0], kv[1]);
             assertThrows(IllegalArgumentException.class, () -> Settings.fromProperties(p), kv[0]);

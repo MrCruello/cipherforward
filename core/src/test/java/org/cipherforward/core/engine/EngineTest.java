@@ -31,6 +31,8 @@ class EngineTest {
         final Deque<ForwardException> sendErrors = new ArrayDeque<>();
         final List<Long> fetched = new ArrayList<>();
         final List<Long> moved = new ArrayList<>();
+        final List<String> erased = new ArrayList<>();
+        final Deque<Exception> eraseErrors = new ArrayDeque<>();
         final List<byte[]> sent = new ArrayList<>();
         final List<String> events = new ArrayList<>();
         long validity = 7;
@@ -62,6 +64,19 @@ class EngineTest {
         @Override public void move(long uid, String f) throws ForwardException {
             moved.add(uid);
             throw new ForwardException(Kind.NETWORK, "move failed");
+        }
+        @Override public boolean trash(long uid) throws ForwardException { return erase("trash ", uid); }
+        @Override public boolean delete(long uid) throws ForwardException { return erase("delete ", uid); }
+        private boolean erase(String how, long uid) throws ForwardException {
+            if (!eraseErrors.isEmpty()) {
+                Exception e = eraseErrors.pop();
+                if (e instanceof RuntimeException) {
+                    throw (RuntimeException) e;
+                }
+                throw (ForwardException) e;
+            }
+            erased.add(how + uid);
+            return box.remove(uid) != null;
         }
         @Override public void waitForMail(long ms) { }
         @Override public void wake() { }
@@ -208,6 +223,109 @@ class EngineTest {
         assertEquals(1, sync());
         assertEquals(0, sync());
         assertEquals(List.of(1L), fake.moved);
+    }
+
+    private static final Settings.AfterForward TRASH = Settings.AfterForward.TRASH;
+    private static final Settings.AfterForward DELETE = Settings.AfterForward.DELETE;
+
+    @Test
+    void erasesOnlyWhatWasForwardedAfterItWasSwitchedOn() throws Exception {
+        fake.add(1, 10);
+        sync();
+        fake.add(2, 20);
+        assertEquals(1, sync());
+        settings.afterForward = TRASH;
+        assertEquals(0, sync());
+        assertEquals(List.of(), fake.erased);
+        fake.add(3, 30);
+        assertEquals(1, sync());
+        settings.afterForward = DELETE;
+        fake.add(4, 40);
+        assertEquals(1, sync());
+        assertEquals(List.of("trash 3", "delete 4"), fake.erased);
+        assertEquals(java.util.Set.of(1L, 2L), fake.box.keySet());
+    }
+
+    @Test
+    void neverErasesWhatWasNotForwarded() throws Exception {
+        settings.afterForward = DELETE;
+        sync();
+        fake.add(1, 10);
+        fake.sendErrors.add(refusal(Kind.MESSAGE));
+        assertEquals(0, sync());
+        fake.add(2, 20);
+        fake.sendErrors.add(refusal(Kind.NETWORK));
+        assertThrows(ForwardException.class, this::sync);
+        fake.box.remove(2L);
+        fake.box.put(3L, new MailSource.Incoming(3, 26L << 20, 30));
+        assertEquals(0, sync());
+        fake.content = ("X-CipherForward-Trace: " + store().installId() + "\r\n\r\nx").getBytes();
+        fake.add(4, 40);
+        assertEquals(0, sync());
+        assertEquals(List.of(), fake.erased);
+        assertEquals(java.util.Set.of(1L, 3L, 4L), fake.box.keySet());
+        // The refused one is erased once a retry succeeds.
+        fake.content = "Subject: s\r\n\r\nhello".getBytes();
+        StateStore s = store();
+        s.retryFailures();
+        fake.box.remove(3L);
+        assertEquals(1, sync());
+        assertTrue(fake.erased.contains("delete 1"));
+    }
+
+    @Test
+    void erasingIsTriedAgainWithoutSendingAgain() throws Exception {
+        settings.afterForward = DELETE;
+        sync();
+        fake.add(1, 10);
+        for (int i = 0; i < 3; i++) {
+            fake.eraseErrors.add(refusal(Kind.NETWORK));
+        }
+        fake.eraseErrors.add(new IllegalArgumentException("unexpected"));
+        assertEquals(1, sync());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(0, sync());
+        }
+        assertEquals(1, fake.events.stream().filter(e -> e.contains("tried again")).count(), "one warning only");
+        assertEquals(List.of(), fake.erased);
+        assertEquals(0, sync());
+        assertEquals(0, sync());
+        assertEquals(List.of("delete 1"), fake.erased);
+        assertEquals(1, fake.sent.size());
+    }
+
+    @Test
+    void erasingEndsWhenItIsHopelessOrNoLongerWanted() throws Exception {
+        settings.afterForward = TRASH;
+        sync();
+        fake.add(1, 10);
+        fake.eraseErrors.add(refusal(Kind.MESSAGE));
+        assertEquals(1, sync());
+        fake.add(2, 20);
+        for (int i = 0; i < ForwardingEngine.MAX_ERASE_ATTEMPTS; i++) {
+            fake.eraseErrors.add(refusal(Kind.NETWORK));
+        }
+        for (int i = 0; i < ForwardingEngine.MAX_ERASE_ATTEMPTS + 2; i++) {
+            sync();
+        }
+        assertEquals(0, fake.eraseErrors.size());
+        fake.add(3, 30);
+        fake.eraseErrors.add(refusal(Kind.NETWORK));
+        sync();
+        assertEquals(List.of(3L), store().toErase());
+        settings.afterForward = Settings.AfterForward.NOTHING;
+        sync();
+        settings.afterForward = TRASH;
+        sync();
+        // After renumbering, the noted number could belong to another message.
+        fake.add(4, 40);
+        fake.eraseErrors.add(refusal(Kind.NETWORK));
+        sync();
+        fake.validity = 8;
+        sync();
+        assertEquals(List.of(), store().toErase());
+        assertEquals(List.of(), fake.erased.stream().filter(e -> !e.equals("trash 4")).collect(java.util.stream.Collectors.toList()));
+        assertEquals(1, fake.events.stream().filter(e -> e.contains("renumbered it before")).count());
     }
 
     @Test

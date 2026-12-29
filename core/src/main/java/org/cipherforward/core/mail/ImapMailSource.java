@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.ScheduledFuture;
@@ -20,9 +21,11 @@ import jakarta.mail.UIDFolder;
 import org.cipherforward.core.ForwardException;
 import org.cipherforward.core.ForwardException.Kind;
 import org.cipherforward.core.config.Settings;
+import org.eclipse.angus.mail.imap.CopyUID;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPMessage;
 import org.eclipse.angus.mail.imap.IMAPStore;
+import org.eclipse.angus.mail.imap.protocol.UIDSet;
 
 public final class ImapMailSource implements MailSource {
     private static final long RECHECK_MS = 3000;
@@ -84,6 +87,13 @@ public final class ImapMailSource implements MailSource {
         }
     }
 
+    /** Something this server does not offer, so trying again is pointless. */
+    private static final class Impossible extends MessagingException {
+        Impossible(String message) {
+            super(message);
+        }
+    }
+
     private interface Action<T> {
         T run(IMAPFolder f) throws MessagingException, IOException;
     }
@@ -95,6 +105,8 @@ public final class ImapMailSource implements MailSource {
         }
         try {
             return action.run(f);
+        } catch (Impossible e) {
+            throw new ForwardException(Kind.MESSAGE, e.getMessage(), e);
         } catch (MessagingException e) {
             throw MailSessions.network(what, e);
         } catch (IOException | IllegalStateException e) {
@@ -195,19 +207,133 @@ public final class ImapMailSource implements MailSource {
             if (!target.exists() && !target.create(Folder.HOLDS_MESSAGES)) {
                 throw new MessagingException("the folder \"" + targetFolder + "\" could not be created");
             }
-            Message[] one = {m};
             if (s.hasCapability("MOVE")) {
-                f.moveMessages(one, target);
+                f.moveMessages(new Message[] {m}, target);
             } else {
-                f.copyMessages(one, target);
-                m.setFlag(Flags.Flag.DELETED, true);
+                f.copyMessages(new Message[] {m}, target);
                 if (s.hasCapability("UIDPLUS")) {
-                    // Removes just this message; a plain EXPUNGE would also purge others marked as deleted.
-                    f.expunge(one);
+                    remove(f, m);
+                } else {
+                    m.setFlag(Flags.Flag.DELETED, true);
                 }
             }
             return null;
         });
+    }
+
+    /** Removes just this message; a plain EXPUNGE would also purge others marked as deleted. Needs UIDPLUS. */
+    private static void remove(IMAPFolder f, Message m) throws MessagingException {
+        m.setFlag(Flags.Flag.DELETED, true);
+        f.expunge(new Message[] {m});
+    }
+
+    @Override
+    public boolean trash(long uid) throws ForwardException {
+        return with("The original could not be moved to the trash", f -> {
+            Message m = f.getMessageByUID(uid);
+            if (m == null) {
+                return false;
+            }
+            IMAPStore s = (IMAPStore) f.getStore();
+            Folder trash = trashFolder(f, false);
+            if (s.hasCapability("MOVE")) {
+                f.moveMessages(new Message[] {m}, trash);
+            } else {
+                requireSingleRemoval(s);
+                f.copyMessages(new Message[] {m}, trash);
+                remove(f, m);
+            }
+            return true;
+        });
+    }
+
+    @Override
+    public boolean delete(long uid) throws ForwardException {
+        return with("The original could not be deleted", f -> {
+            Message m = f.getMessageByUID(uid);
+            if (m == null) {
+                return false;
+            }
+            IMAPStore s = (IMAPStore) f.getStore();
+            requireSingleRemoval(s);
+            if (s.hasCapability("X-GM-EXT-1")) {
+                deleteFromGmail(f, m, uid);
+            } else {
+                remove(f, m);
+            }
+            return true;
+        });
+    }
+
+    private static void requireSingleRemoval(IMAPStore s) throws MessagingException {
+        if (!s.hasCapability("UIDPLUS")) {
+            throw new Impossible("The original stays in the mailbox, because this server cannot remove a single "
+                + "message safely.");
+        }
+    }
+
+    /** Gmail keeps what is deleted from a folder in "All Mail". Only what is deleted from its trash is gone. */
+    private static void deleteFromGmail(IMAPFolder f, Message m, long uid) throws MessagingException {
+        IMAPFolder trash = trashFolder(f, true);
+        if (!((IMAPStore) f.getStore()).hasCapability("MOVE")) {
+            throw new Impossible("The original stays in the mailbox, because the server cannot move messages.");
+        }
+        // Not moveUIDMessages(): it looks the message up again under the number that it no longer has.
+        CopyUID moved = (CopyUID) f.doCommand(p ->
+            p.moveuid(m.getMessageNumber(), m.getMessageNumber(), trash.getFullName()));
+        try {
+            long[] from = moved == null ? null : UIDSet.toArray(moved.src);
+            long[] to = moved == null ? null : UIDSet.toArray(moved.dst);
+            if (!Arrays.equals(from, new long[] {uid}) || to == null || to.length != 1) {
+                throw new MessagingException("the server did not say which message it is");
+            }
+            trash.open(Folder.READ_WRITE);
+            try {
+                Message there = trash.getUIDValidity() == moved.uidvalidity ? trash.getMessageByUID(to[0]) : null;
+                if (there == null) {
+                    throw new MessagingException("it was not found there");
+                }
+                remove(trash, there);
+            } finally {
+                trash.close(false);
+            }
+        } catch (MessagingException | IllegalStateException e) {
+            // It has left the watched folder, so a second attempt would not find it.
+            throw new Impossible("The original was moved to the trash, but could not be deleted from there ("
+                + MailSessions.firstLine(e) + "). Your mail provider empties the trash.");
+        }
+    }
+
+    /** The folder that the server calls its trash or, unless certainty is needed, one that is named like it. */
+    private static IMAPFolder trashFolder(IMAPFolder watched, boolean certain) throws MessagingException {
+        IMAPFolder named = null;
+        for (Folder candidate : watched.getStore().getDefaultFolder().list("*")) {
+            IMAPFolder c = (IMAPFolder) candidate;
+            if ((c.getType() & Folder.HOLDS_MESSAGES) == 0) {
+                continue;
+            }
+            for (String attribute : c.getAttributes()) {
+                if (attribute.equalsIgnoreCase("\\Trash")) {
+                    return notWatched(watched, c);
+                }
+            }
+            // The one nearest to the top, so that "Projects/Trash" does not win.
+            if (Settings.isTrash(c.getFullName())
+                && (named == null || c.getFullName().length() < named.getFullName().length())) {
+                named = c;
+            }
+        }
+        if (named == null || certain) {
+            throw new Impossible("The original stays in the mailbox, because no trash folder was found.");
+        }
+        return notWatched(watched, named);
+    }
+
+    private static IMAPFolder notWatched(IMAPFolder watched, IMAPFolder trash) throws MessagingException {
+        if (trash.getFullName().equals(watched.getFullName())) {
+            throw new Impossible("The original stays, because the watched folder is the trash itself.");
+        }
+        return trash;
     }
 
     @Override

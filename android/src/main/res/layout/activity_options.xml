@@ -16,7 +16,8 @@
             <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_subject">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/subject" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" android:importantForAutofill="no" />
             </com.google.android.material.textfield.TextInputLayout>
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/subject_note" />
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/keep_subject" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/s_keep_subject" />
+            <TextView android:id="@+id/subject_note" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/subject_note" />
             <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_max_mb">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/max_mb" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" android:importantForAutofill="no" />
             </com.google.android.material.textfield.TextInputLayout>
@@ -34,6 +35,8 @@
                 <RadioButton android:id="@+id/after_nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_nothing" />
                 <RadioButton android:id="@+id/after_read" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_read" />
                 <RadioButton android:id="@+id/after_move" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_move" />
+                <RadioButton android:id="@+id/after_trash" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_trash" />
+                <RadioButton android:id="@+id/after_delete" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_after_delete" />
             </RadioGroup>
             <com.google.android.material.textfield.TextInputLayout style="@style/Field" android:hint="@string/l_move_folder">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/move_folder" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" android:importantForAutofill="no" />

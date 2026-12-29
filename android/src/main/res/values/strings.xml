@@ -38,6 +38,8 @@
     <string name="h_msg">Forwarded message</string>
     <string name="l_subject">Visible subject</string>
     <string name="subject_note">The real sender and subject are only visible after decryption.</string>
+    <string name="s_keep_subject">Keep the original subject (not encrypted)</string>
+    <string name="subject_note_kept">Both mail providers can read the subject. The rest stays encrypted.</string>
     <string name="l_max_mb">Largest message (MB)</string>
     <string name="s_attach">Attach the original as an unmodified .eml file</string>
     <string name="s_require_pq">Refuse to send unless the key is post-quantum</string>
@@ -50,6 +52,10 @@
     <string name="r_after_nothing">Leave it untouched</string>
     <string name="r_after_read">Mark it as read</string>
     <string name="r_after_move">Move it to a folder</string>
+    <string name="r_after_trash">Move it to the trash</string>
+    <string name="r_after_delete">Delete it permanently</string>
+    <string name="delete_question">Delete every original permanently after it was forwarded?\n\nThe encrypted copy is then the only one. If it gets lost on the way, or if you lose your private key, the message is gone.\n\nTo keep the originals complete, also switch on \"Attach the original\".</string>
+    <string name="b_delete_originals">Delete originals</string>
     <string name="l_move_folder">Folder to move to</string>
     <string name="b_cancel">Cancel</string>
     <string name="b_save">Save</string>

@@ -138,10 +138,12 @@ public final class Profiles {
         fresh.destination = s.destination;
         fresh.format = s.format;
         fresh.outerSubject = s.outerSubject;
+        fresh.keepSubject = s.keepSubject;
         fresh.attachOriginal = s.attachOriginal;
         fresh.requirePostQuantum = s.requirePostQuantum;
         fresh.maxMessageMb = s.maxMessageMb;
         fresh.syncMode = s.syncMode;
+        // Not what happens to the originals: erasing mail has to be chosen for each mailbox.
         return fresh;
     }
 

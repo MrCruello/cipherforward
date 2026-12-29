@@ -161,6 +161,8 @@ final class Ui {
         text.setLineWrap(true);
         text.setWrapStyleWord(true);
         text.setColumns(44);
+        // With its final width it knows how many lines it needs; otherwise the window would be too low.
+        text.setSize(text.getPreferredSize().width, Short.MAX_VALUE);
         return text;
     }
 }

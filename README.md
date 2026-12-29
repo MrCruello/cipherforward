@@ -46,6 +46,23 @@ On Android, *Options* selects between a check about every 15 minutes and an almo
 notification. The choice applies to all mailboxes. For the instant mode, also allow unrestricted battery use. Some manufacturers stop background apps
 regardless; see <https://dontkillmyapp.com>.
 
+### What happens to the original
+
+Normally the original stays where it is. In *Options* you can choose for each mailbox what happens to it after it was
+forwarded: mark it as read, move it to a folder, **move it to the trash** or **delete it permanently**.
+
+- Only mail that is forwarded after you switched this on is erased. Older mail, and mail that was skipped or could not
+  be forwarded, stays.
+- A message is erased once your outgoing server has accepted the encrypted copy. The app cannot see whether the copy
+  reached the destination, so *Move it to the trash* is the safer choice: most providers keep the trash for some weeks.
+- After *Delete it permanently*, the encrypted copy is the only one. If you lose your private key, the message is gone.
+  Without *Attach the original as an unmodified .eml file*, most technical headers of the message are gone, too.
+- If erasing fails, it is tried again at the next check. If the server cannot remove a single message safely or has
+  no trash folder, the original stays and the activity list says so.
+- Gmail keeps mail that programs delete in *All Mail*. The app therefore moves it to Gmail's trash first and deletes it
+  there. For this, the trash must be visible to mail programs (*Show in IMAP* in Gmail's label settings).
+- Providers may keep backups that no app can erase.
+
 ### The three formats
 
 All are PGP/MIME (RFC 3156) and use the same key, the post-quantum one if there is one.
@@ -78,12 +95,15 @@ For several mailboxes, write one file for each and repeat `--config`. Each file 
 
 - Subject, sender, text and attachments are inside the encryption. Your own address, the destination, the time,
   the size and a generic subject stay visible.
+- With *Keep the original subject*, which is off by default and set for each mailbox, the real subject is visible as
+  well. Both mail providers can read it.
 - If the key is missing, expired, revoked or cannot encrypt, nothing is sent and the problem is shown.
 - If a key offers post-quantum encryption, only that is used. *Refuse to send unless the key is post-quantum*
   makes it mandatory.
 - Messages are encrypted but **not signed**: the recipient cannot prove that this app sent them.
 - Connections require TLS with a valid certificate.
-- The **original stays unencrypted** in the watched mailbox. Only the forwarded copy is protected.
+- The **original is not encrypted** and stays in the watched mailbox, unless you choose to erase it. Your provider has
+  received it readable in any case.
 - Passwords are protected by the Android Keystore or Windows DPAPI. On Linux and macOS they are in a file that
   only your user can read.
 
@@ -95,7 +115,8 @@ in particular uses a different, incompatible post-quantum format.
 - A message is marked as done once the outgoing server accepts it. If the app is killed at that very moment, the
   message may be sent twice, but none is lost.
 - Messages the server refuses are listed under *Activity*, where they can be retried.
-- Use one device per mailbox. Two devices would each forward every message.
+- Use one device per mailbox. Two devices would each forward every message, or one would erase it before the other
+  has seen it.
 - Spam that lands in the watched folder is forwarded too. Watching another folder and using server-side rules
   lets you choose what is forwarded.
 

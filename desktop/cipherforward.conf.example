@@ -30,11 +30,14 @@ forward.require-post-quantum=false
 # All three use the post-quantum key if there is one.
 forward.format=C
 forward.subject=Encrypted message
+# true: show the original subject instead; mail providers can then read it
+forward.keep-subject=false
 # true: attach the untouched original as an .eml file
 forward.attach-original=false
 forward.max-message-mb=25
 
-# NOTHING, MARK_READ or MOVE
+# What happens to the original once the outgoing server accepted the encrypted copy:
+# NOTHING, MARK_READ, MOVE, TRASH (move it to the trash) or DELETE (permanently: the copy is then the only one)
 after.action=NOTHING
 #after.move-folder=Forwarded
 

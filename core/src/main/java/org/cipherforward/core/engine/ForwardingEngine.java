@@ -32,6 +32,7 @@ public final class ForwardingEngine {
     static final int MAX_TRANSIENT_ATTEMPTS = 8;
     /** After this many refusals in a row the server, not the message, is the likely problem. */
     static final int MAX_REFUSALS_IN_A_ROW = 3;
+    static final int MAX_ERASE_ATTEMPTS = 20;
     private static final long IDLE_REFRESH_MS = TimeUnit.MINUTES.toMillis(9);
     private static final long FIRST_BACKOFF_MS = TimeUnit.SECONDS.toMillis(15);
     private static final long MAX_BACKOFF_MS = TimeUnit.MINUTES.toMillis(15);
@@ -213,6 +214,16 @@ public final class ForwardingEngine {
     private int forwardNew() throws ForwardException {
         try {
             prepareState();
+            for (long uid : state.toErase()) {
+                if (stopped) {
+                    return 0;
+                }
+                if (settings.afterForward.erases()) {
+                    erase(uid);
+                } else {
+                    state.doneErasing(uid); // the user changed their mind
+                }
+            }
             int forwarded = 0;
             for (StateStore.Failure f : state.failures()) {
                 if (f.retryRequested && !stopped) {
@@ -258,6 +269,10 @@ public final class ForwardingEngine {
                 listener.onEvent(Level.WARNING, "The list of failed messages was cleared because the server "
                     + "renumbered the mailbox.");
             }
+            if (!state.toErase().isEmpty()) {
+                listener.onEvent(Level.WARNING, "Some forwarded originals stay in the mailbox, because the server "
+                    + "renumbered it before they could be erased.");
+            }
             state.startFrom(mailbox, validity, last, since);
             listener.onEvent(Level.WARNING, "The server renumbered the mailbox; continuing by arrival time. "
                 + "A message may be forwarded twice.");
@@ -289,7 +304,7 @@ public final class ForwardingEngine {
                 return false;
             }
             send(builder.forward(raw));
-            state.markDone(m.uid, m.receivedAt);
+            state.markSent(m.uid, m.receivedAt, settings.afterForward.erases());
             refusalsInARow = 0;
             listener.onEvent(Level.INFO, label(m) + " was encrypted and forwarded ("
                 + Math.max(1, data.length / 1024) + " KB).");
@@ -356,7 +371,11 @@ public final class ForwardingEngine {
     }
 
     /** Runs after the message is safely sent, so problems here must not cause it to be sent again. */
-    private void afterForward(Incoming m) {
+    private void afterForward(Incoming m) throws IOException {
+        if (settings.afterForward.erases()) {
+            erase(m.uid);
+            return;
+        }
         try {
             if (settings.afterForward == Settings.AfterForward.MARK_READ) {
                 source.markRead(m.uid);
@@ -368,7 +387,43 @@ public final class ForwardingEngine {
         }
     }
 
+    /** Only for messages that were forwarded. A failure is noted, so that the next check tries again. */
+    private void erase(long uid) throws IOException {
+        boolean permanent = settings.afterForward == Settings.AfterForward.DELETE;
+        ForwardException problem;
+        try {
+            boolean found = permanent ? source.delete(uid) : source.trash(uid);
+            state.doneErasing(uid);
+            if (found) {
+                listener.onEvent(Level.INFO, label(uid) + ": the original was "
+                    + (permanent ? "deleted permanently." : "moved to the trash."));
+            }
+            return;
+        } catch (ForwardException e) {
+            problem = e;
+        } catch (RuntimeException e) {
+            problem = new ForwardException(Kind.NETWORK, "The original could not be erased ("
+                + e.getClass().getSimpleName() + ")");
+        }
+        long failures = state.countEraseFailure(uid);
+        if (problem.kind() == Kind.MESSAGE) {
+            state.doneErasing(uid);
+            listener.onEvent(Level.WARNING, label(uid) + " was forwarded, but: " + problem.getMessage());
+        } else if (failures >= MAX_ERASE_ATTEMPTS) {
+            state.doneErasing(uid);
+            listener.onEvent(Level.WARNING, label(uid) + " was forwarded, but its original stays in the mailbox "
+                + "after many attempts. " + problem.getMessage());
+        } else if (failures == 1) {
+            listener.onEvent(Level.WARNING, label(uid) + " was forwarded, but: " + problem.getMessage()
+                + ". It is tried again at the next check.");
+        }
+    }
+
     private static String label(Incoming m) {
-        return String.format(Locale.ROOT, "Message #%d", m.uid);
+        return label(m.uid);
+    }
+
+    private static String label(long uid) {
+        return String.format(Locale.ROOT, "Message #%d", uid);
     }
 }

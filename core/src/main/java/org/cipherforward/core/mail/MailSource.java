@@ -36,6 +36,16 @@ public interface MailSource extends AutoCloseable {
 
     void move(long uid, String targetFolder) throws ForwardException;
 
+    /**
+     * Moves just this message to the trash. Returns false if it no longer exists.
+     *
+     * @throws ForwardException of kind MESSAGE if trying again would not help
+     */
+    boolean trash(long uid) throws ForwardException;
+
+    /** Like {@link #trash}, but removes the message for good. */
+    boolean delete(long uid) throws ForwardException;
+
     /** Blocks until new mail may have arrived, {@link #wake()} is called or the time is up. */
     void waitForMail(long maxMillis) throws ForwardException;
 

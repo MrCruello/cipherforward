@@ -105,7 +105,7 @@ public final class StateStore {
         p.setProperty("uid.validity", String.valueOf(uidValidity));
         p.setProperty("uid.last", String.valueOf(uid));
         p.setProperty("received.last", String.valueOf(receivedAt));
-        p.keySet().removeIf(k -> k.toString().matches("(failed|retry|attempt)\\..*"));
+        p.keySet().removeIf(k -> k.toString().matches("(failed|retry|attempt|erase)\\..*"));
         save();
     }
 
@@ -119,6 +119,39 @@ public final class StateStore {
         p.remove("attempt.uid");
         p.remove("attempt.count");
         save();
+    }
+
+    /** Like {@link #markDone}, and notes in the same step that the original still has to be erased. */
+    synchronized void markSent(long uid, long receivedAt, boolean erase) throws IOException {
+        if (erase) {
+            p.setProperty("erase." + uid, "0");
+        }
+        markDone(uid, receivedAt);
+    }
+
+    /** Forwarded messages whose original still has to be erased. */
+    synchronized List<Long> toErase() {
+        List<Long> result = new ArrayList<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("erase.")) {
+                result.add(Long.parseLong(k.substring(6)));
+            }
+        }
+        result.sort(null);
+        return result;
+    }
+
+    synchronized void doneErasing(long uid) throws IOException {
+        p.remove("erase." + uid);
+        save();
+    }
+
+    /** Returns how often erasing this one has failed, including now. */
+    synchronized long countEraseFailure(long uid) throws IOException {
+        long n = number("erase." + uid) + 1;
+        p.setProperty("erase." + uid, String.valueOf(n));
+        save();
+        return n;
     }
 
     synchronized void markFailed(long uid, long receivedAt, String reason) throws IOException {

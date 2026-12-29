@@ -241,6 +241,146 @@ class EndToEndTest {
         assertEquals(1, server.getManagers().getImapHostManager().getFolder(watched, "Forwarded").getMessageCount());
     }
 
+    private MailFolder create(String name) throws Exception {
+        return server.getManagers().getImapHostManager().createMailbox(watched, name);
+    }
+
+    /** Leaves a message marked as deleted by the user, one to keep, and one that was just forwarded. */
+    private void forwardNextToOthers(Settings.AfterForward action) throws Exception {
+        settings.afterForward = action;
+        deliver("Subject: marked\r\n\r\nx");
+        deliver("Subject: keep\r\n\r\nx");
+        folder("watched@example.org").getMessages().get(0).setFlag(Flags.Flag.DELETED, true);
+        engine("pw").syncOnce();
+        deliver("Subject: new\r\n\r\nx");
+        assertEquals(1, engine("pw").syncOnce());
+        assertEquals(1, folder("safe@example.net").getMessageCount());
+    }
+
+    private static List<String> subjects(MailFolder f) throws Exception {
+        List<String> all = new java.util.ArrayList<>();
+        for (var m : f.getMessages()) {
+            all.add(m.getMimeMessage().getSubject());
+        }
+        return all;
+    }
+
+    private ImapFilter filter(java.util.function.UnaryOperator<String> change) throws Exception {
+        ImapFilter f = new ImapFilter(new File(tls, "ks.p12"), server.getImaps().getPort(), change);
+        settings.imapPort = f.port();
+        return f;
+    }
+
+    private static String without(String line, String... words) {
+        if (line.contains("CAPABILITY")) {
+            for (String w : words) {
+                line = line.replace(" " + w, "");
+            }
+        }
+        return line;
+    }
+
+    private static String gmail(String line) {
+        if (line.contains("CAPABILITY IMAP4rev1")) {
+            return line.replace("IMAP4rev1", "IMAP4rev1 X-GM-EXT-1");
+        }
+        return line.startsWith("* LIST") && line.contains("Corbeille") ? line.replaceFirst("\\(", "(\\\\Trash ") : line;
+    }
+
+    @Test
+    void movesJustTheForwardedMessageToTheTrash() throws Exception {
+        MailFolder trash = create("Trash");
+        forwardNextToOthers(Settings.AfterForward.TRASH);
+        assertEquals(List.of("marked", "keep"), subjects(folder("watched@example.org")));
+        assertEquals(List.of("new"), subjects(trash));
+        assertTrue(LOG.toString().contains("moved to the trash"), LOG.toString());
+    }
+
+    @Test
+    void deletesJustTheForwardedMessage() throws Exception {
+        MailFolder trash = create("Trash");
+        forwardNextToOthers(Settings.AfterForward.DELETE);
+        assertEquals(List.of("marked", "keep"), subjects(folder("watched@example.org")));
+        assertEquals(List.of(), subjects(trash));
+        assertTrue(LOG.toString().contains("deleted permanently"), LOG.toString());
+    }
+
+    @Test
+    void movesToTheTrashWithoutTheMoveCommand() throws Exception {
+        MailFolder trash = create("Trash");
+        try (ImapFilter f = filter(l -> without(l, "MOVE"))) {
+            forwardNextToOthers(Settings.AfterForward.TRASH);
+            assertTrue(f.commands.stream().noneMatch(c -> c.contains("MOVE")), f.commands.toString());
+        }
+        assertEquals(List.of("marked", "keep"), subjects(folder("watched@example.org")));
+        assertEquals(List.of("new"), subjects(trash));
+    }
+
+    @Test
+    void leavesTheOriginalIfItCannotBeErasedSafely() throws Exception {
+        MailFolder trash = create("Trash");
+        try (ImapFilter f = filter(l -> without(l, "MOVE", "UIDPLUS"))) {
+            for (Settings.AfterForward a : List.of(Settings.AfterForward.TRASH, Settings.AfterForward.DELETE)) {
+                settings.afterForward = a;
+                engine("pw").syncOnce();
+                deliver("Subject: new\r\n\r\nx");
+                assertEquals(1, engine("pw").syncOnce());
+                assertEquals(0, engine("pw").syncOnce());
+            }
+            assertTrue(f.commands.stream().noneMatch(c -> c.matches(".*(EXPUNGE|COPY|STORE).*")),
+                f.commands.toString());
+        }
+        assertEquals(2, folder("watched@example.org").getMessageCount());
+        assertEquals(0, trash.getMessageCount());
+        assertEquals(2, LOG.stream().filter(l -> l.contains("cannot remove a single message")).count(), LOG.toString());
+    }
+
+    @Test
+    void leavesTheOriginalIfThereIsNoTrash() throws Exception {
+        create("Projects");
+        forwardNextToOthers(Settings.AfterForward.TRASH);
+        assertEquals(List.of("marked", "keep", "new"), subjects(folder("watched@example.org")));
+        assertTrue(LOG.toString().contains("no trash folder was found"), LOG.toString());
+    }
+
+    @Test
+    void onGmailDeletesFromTheTrashThatTheServerNames() throws Exception {
+        MailFolder own = create("Trash"); // one that the user made
+        MailFolder trash = create("Corbeille");
+        trash.store(new MimeMessage(null, new ByteArrayInputStream("Subject: old\r\n\r\nx".getBytes())));
+        try (ImapFilter f = filter(EndToEndTest::gmail)) {
+            forwardNextToOthers(Settings.AfterForward.DELETE);
+            assertTrue(f.commands.stream().anyMatch(c -> c.contains("MOVE") && c.contains("Corbeille")),
+                f.commands.toString());
+            assertTrue(f.commands.stream().anyMatch(c -> c.contains("UID EXPUNGE")), f.commands.toString());
+        }
+        assertEquals(List.of("marked", "keep"), subjects(folder("watched@example.org")));
+        assertEquals(List.of("old"), subjects(trash));
+        assertEquals(0, own.getMessageCount());
+        assertTrue(LOG.toString().contains("deleted permanently"), LOG.toString());
+    }
+
+    @Test
+    void onGmailNothingIsDeletedUnlessTheMessageIsKnownForCertain() throws Exception {
+        MailFolder trash = create("Corbeille");
+        trash.store(new MimeMessage(null, new ByteArrayInputStream("Subject: old\r\n\r\nx".getBytes())));
+        for (String wrong : new String[] {"[X", "[COPYUID 1 999 1]", "[COPYUID 1 1:3 1:3]"}) {
+            LOG.clear();
+            int before = trash.getMessageCount();
+            try (ImapFilter f = filter(l -> gmail(l).replaceAll("\\[COPYUID [^\\]]*\\]", java.util.regex.Matcher
+                .quoteReplacement(wrong)))) {
+                settings.afterForward = Settings.AfterForward.DELETE;
+                engine("pw").syncOnce();
+                deliver("Subject: new\r\n\r\nx");
+                assertEquals(1, engine("pw").syncOnce());
+                assertTrue(f.commands.stream().noneMatch(c -> c.contains("EXPUNGE")), f.commands.toString());
+            }
+            assertEquals(before + 1, trash.getMessageCount());
+            assertTrue(LOG.toString().contains("moved to the trash, but could not be deleted"), LOG.toString());
+        }
+        assertEquals("old", subjects(trash).get(0));
+    }
+
     @Test
     void reportsWrongPasswordAndUntrustedCertificate() throws Exception {
         engine("pw").testConnections();

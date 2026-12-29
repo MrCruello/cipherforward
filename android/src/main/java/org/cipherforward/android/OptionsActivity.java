@@ -1,7 +1,10 @@
 package org.cipherforward.android;
 
 import android.os.Bundle;
+import android.widget.CompoundButton;
 import android.widget.RadioGroup;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.IOException;
 import java.util.List;
@@ -16,7 +19,8 @@ import org.cipherforward.core.mime.MailFormat;
 /** Everything that has a sensible default. */
 public final class OptionsActivity extends Screen {
     private static final int[] FORMATS = {R.id.format_a, R.id.format_b, R.id.format_c};
-    private static final int[] AFTER = {R.id.after_nothing, R.id.after_read, R.id.after_move};
+    private static final int[] AFTER = {R.id.after_nothing, R.id.after_read, R.id.after_move, R.id.after_trash,
+        R.id.after_delete};
 
     public OptionsActivity() {
         super(R.layout.activity_options);
@@ -28,6 +32,7 @@ public final class OptionsActivity extends Screen {
         click(R.id.battery, () -> Battery.openSettings(this));
         click(R.id.cancel, this::finish);
         click(R.id.save, this::save);
+        ((CompoundButton) findViewById(R.id.keep_subject)).setOnCheckedChangeListener((b, on) -> showSubjectChoice(on));
         try {
             Profile profile = profile();
             if (profile == null) {
@@ -41,6 +46,17 @@ public final class OptionsActivity extends Screen {
         } catch (IOException e) {
             dialog(String.valueOf(e.getMessage()));
         }
+    }
+
+    @Override
+    protected void onRestoreInstanceState(Bundle saved) {
+        super.onRestoreInstanceState(saved);
+        showSubjectChoice(checked(R.id.keep_subject));
+    }
+
+    private void showSubjectChoice(boolean keep) {
+        findViewById(R.id.subject).setEnabled(!keep);
+        set(R.id.subject_note, getString(keep ? R.string.subject_note_kept : R.string.subject_note));
     }
 
     private Profile profile() throws IOException {
@@ -64,6 +80,7 @@ public final class OptionsActivity extends Screen {
         choose(R.id.sync_mode, s.syncMode == SyncMode.INSTANT ? R.id.sync_instant : R.id.sync_periodic);
         set(R.id.imap_folder, s.imapFolder);
         set(R.id.subject, s.outerSubject);
+        check(R.id.keep_subject, s.keepSubject);
         set(R.id.max_mb, String.valueOf(s.maxMessageMb));
         check(R.id.attach, s.attachOriginal);
         check(R.id.require_pq, s.requirePostQuantum);
@@ -83,10 +100,12 @@ public final class OptionsActivity extends Screen {
             s.syncMode = checked(R.id.sync_instant) ? SyncMode.INSTANT : SyncMode.PERIODIC;
             s.imapFolder = text(R.id.imap_folder);
             s.outerSubject = text(R.id.subject);
+            s.keepSubject = checked(R.id.keep_subject);
             s.maxMessageMb = number(R.id.max_mb);
             s.attachOriginal = checked(R.id.attach);
             s.requirePostQuantum = checked(R.id.require_pq);
             s.format = MailFormat.values()[chosen(FORMATS)];
+            AfterForward before = s.afterForward;
             s.afterForward = AfterForward.values()[chosen(AFTER)];
             s.moveFolder = text(R.id.move_folder);
             List<String> problems = s.problems();
@@ -96,11 +115,25 @@ public final class OptionsActivity extends Screen {
                 return;
             }
             profile.key().checkUsable(s.requirePostQuantum);
+            if (s.afterForward == AfterForward.DELETE && before != AfterForward.DELETE) {
+                new MaterialAlertDialogBuilder(this).setMessage(R.string.delete_question)
+                    .setNegativeButton(R.string.b_cancel, null)
+                    .setPositiveButton(R.string.b_delete_originals, (d, w) -> store(profile, s)).show();
+            } else {
+                store(profile, s);
+            }
+        } catch (IOException | ForwardException e) {
+            dialog(String.valueOf(e.getMessage()));
+        }
+    }
+
+    private void store(Profile profile, Settings s) {
+        try {
             profile.saveSettings(s);
             App.of(this).setSyncMode(s.syncMode);
             Schedule.apply(this, profile.id());
             finish();
-        } catch (IOException | ForwardException e) {
+        } catch (IOException e) {
             dialog(String.valueOf(e.getMessage()));
         }
     }

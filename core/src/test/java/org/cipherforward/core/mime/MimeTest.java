@@ -161,6 +161,37 @@ class MimeTest {
     }
 
     @Test
+    void theRealSubjectIsVisibleOnlyOnRequest() throws Exception {
+        Settings s = TestData.settings();
+        s.keepSubject = true;
+        assertEquals("Geheim \u20ac", parse(forward(s, ORIGINAL)).getSubject());
+        String text = new String(forward(s, ORIGINAL), StandardCharsets.US_ASCII);
+        for (String secret : new String[] {"alice", "secret.example", "Zebra", "x.pdf"}) {
+            assertFalse(text.contains(secret), secret);
+        }
+        assertEquals("(no subject)", parse(forward(s, "From: a@b.c\r\n\r\nx")).getSubject());
+        assertEquals("(no subject)", parse(forward(s, "Subject:  \r\n\r\nx")).getSubject());
+
+        MimeMessage hostile = parse(forward(s, "Subject: =?UTF-8?Q?hi=0D=0ABcc:_evil@example.org?=\r\n\r\nbody"));
+        assertNull(hostile.getHeader("Bcc"));
+        assertEquals("hi Bcc: evil@example.org", hostile.getSubject());
+
+        for (String c : new String[] {"x", "\ud83d\ude00", "\u00e4 "}) {
+            byte[] outer = forward(s, "Subject: "
+                + new String(c.repeat(3000).getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1) + "\r\n\r\nx");
+            String subject = parse(outer).getSubject();
+            assertTrue(subject.length() <= 403 && subject.startsWith(c) && subject.endsWith("..."), subject);
+            assertFalse(subject.contains("\ufffd"));
+            for (String line : new String(outer, StandardCharsets.US_ASCII).split("\r\n")) {
+                assertTrue(line.length() <= 998);
+            }
+            assertTrue(decrypt(outer).getSubject().length() > 2500, "the complete one is inside");
+        }
+        RecipientKey key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
+        assertEquals("Encrypted message", parse(new PgpMimeBuilder(s, key, ID).testMessage()).getSubject());
+    }
+
+    @Test
     void detectsLoopsAndBounces() throws Exception {
         String other = "fedcba9876543210fedcba9876543210";
         RawMessage own = new RawMessage(forward(TestData.settings(), ORIGINAL));

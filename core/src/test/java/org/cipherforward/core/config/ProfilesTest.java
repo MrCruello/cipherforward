@@ -126,12 +126,16 @@ class ProfilesTest {
         Settings s = first.settings();
         s.format = MailFormat.B;
         s.imapFolder = "Work";
+        s.keepSubject = true;
+        s.afterForward = Settings.AfterForward.DELETE;
         first.saveSettings(s);
         Profile second = all.create();
         Settings start = all.startingSettings(second);
         assertEquals(s.destination, start.destination);
         assertEquals("", start.fromAddress + start.imapHost + start.imapUser);
         assertEquals("INBOX", start.imapFolder);
+        assertTrue(start.keepSubject);
+        assertEquals(Settings.AfterForward.NOTHING, start.afterForward, "erasing must be chosen for each mailbox");
         RecipientKey key = all.startingKey(second);
         assertEquals(MailFormat.B, all.knownFormat(key, start.destination));
         assertNull(all.knownFormat(key, "other@example.net"));

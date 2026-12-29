@@ -15,10 +15,21 @@ public final class Settings {
     /** Unencrypted connections are deliberately not offered. */
     public enum Security { TLS, STARTTLS }
 
-    public enum AfterForward { NOTHING, MARK_READ, MOVE }
+    public enum AfterForward {
+        NOTHING, MARK_READ, MOVE, TRASH, DELETE;
+
+        /** Whether the original is taken away from the user's mail. */
+        public boolean erases() {
+            return this == TRASH || this == DELETE;
+        }
+    }
 
     /** Android only: how new mail is noticed. */
     public enum SyncMode { PERIODIC, INSTANT }
+
+    private static final List<String> TRASH_NAMES = List.of("trash", "bin", "deleted", "deleted items",
+        "deleted messages", "papierkorb", "gel\u00f6scht", "gel\u00f6schte elemente", "corbeille",
+        "\u00e9l\u00e9ments supprim\u00e9s", "papelera", "elementos eliminados", "cestino", "posta eliminata");
 
     public String imapHost = "";
     public int imapPort = 993;
@@ -35,6 +46,8 @@ public final class Settings {
 
     public String destination = "";
     public String outerSubject = "Encrypted message";
+    /** Shows the subject of the original, readable for everyone on the way, instead of {@link #outerSubject}. */
+    public boolean keepSubject;
     /** C by default, because every OpenPGP program of recent years can read it. */
     public MailFormat format = MailFormat.C;
     public boolean requirePostQuantum;
@@ -72,6 +85,9 @@ public final class Settings {
                 p.add("The folder to move messages to must differ from the watched folder.");
             }
         }
+        if (afterForward.erases() && isTrash(imapFolder)) {
+            p.add("The watched folder is the trash itself, so originals cannot be erased from it.");
+        }
         if (maxMessageMb < 1 || maxMessageMb > 100) {
             p.add("The size limit must be between 1 and 100 MB.");
         }
@@ -102,6 +118,12 @@ public final class Settings {
         }
         p.add("Enter a valid " + label + " address.");
         return false;
+    }
+
+    /** Recognises a trash folder by its usual names, because not every server says which one it is. */
+    public static boolean isTrash(String folder) {
+        String s = folder.trim().toLowerCase(Locale.ROOT);
+        return TRASH_NAMES.contains(s.substring(Math.max(s.lastIndexOf('/'), s.lastIndexOf('.')) + 1));
     }
 
     /** Compares addresses the way Gmail delivers them too: ignoring case, "+tag" and, for Gmail, dots. */
@@ -146,6 +168,7 @@ public final class Settings {
         p.setProperty("smtp.from", fromAddress.trim());
         p.setProperty("forward.to", destination.trim());
         p.setProperty("forward.subject", outerSubject.trim());
+        p.setProperty("forward.keep-subject", String.valueOf(keepSubject));
         p.setProperty("forward.format", format.name());
         p.setProperty("forward.require-post-quantum", String.valueOf(requirePostQuantum));
         p.setProperty("forward.attach-original", String.valueOf(attachOriginal));
@@ -173,6 +196,7 @@ public final class Settings {
         d.fromAddress = text(p, "smtp.from", d.fromAddress);
         d.destination = text(p, "forward.to", d.destination);
         d.outerSubject = text(p, "forward.subject", d.outerSubject);
+        d.keepSubject = flag(p, "forward.keep-subject");
         d.format = choice(p, "forward.format", d.format);
         d.requirePostQuantum = flag(p, "forward.require-post-quantum");
         d.attachOriginal = flag(p, "forward.attach-original");

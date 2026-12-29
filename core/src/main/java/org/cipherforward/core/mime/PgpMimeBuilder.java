@@ -18,7 +18,7 @@ import org.cipherforward.core.pgp.RecipientKey;
 
 /**
  * Builds the messages that are sent: RFC 3156 multipart/encrypted, always. Everything about the original message,
- * including who sent it and its subject, goes inside the encryption.
+ * including who sent it, goes inside the encryption. Its subject does too, and is shown outside only on request.
  */
 public final class PgpMimeBuilder {
     /** Lists the CipherForward installations a message has passed through, to break forwarding loops. */
@@ -26,6 +26,7 @@ public final class PgpMimeBuilder {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int MAX_TRACE = 500;
+    private static final int MAX_VISIBLE_SUBJECT = 200;
 
     private final Settings settings;
     private final RecipientKey key;
@@ -39,7 +40,18 @@ public final class PgpMimeBuilder {
 
     /** Wraps a received message for forwarding. */
     public byte[] forward(RawMessage original) throws ForwardException {
-        return envelope(settings.format, settings.outerSubject, trace(original), content(original));
+        return envelope(settings.format, settings.keepSubject ? subject(original) : settings.outerSubject,
+            trace(original), content(original));
+    }
+
+    private static String subject(RawMessage original) {
+        String s = original.decodedHeader("Subject");
+        if (s.trim().isEmpty()) {
+            return "(no subject)";
+        }
+        // The complete one is inside; some servers refuse messages with an extremely long header.
+        return s.codePointCount(0, s.length()) <= MAX_VISIBLE_SUBJECT ? s
+            : s.substring(0, s.offsetByCodePoints(0, MAX_VISIBLE_SUBJECT)) + "...";
     }
 
     /** A harmless message in the chosen format. */
