@@ -13,9 +13,9 @@ public final class BootReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             try {
-                Schedule.apply(context);
+                Schedule.apply(context, null);
             } catch (IOException e) {
-                App.of(context).showProblem(String.valueOf(e.getMessage()));
+                App.of(context).showProblem(2, context.getString(R.string.problem_title), String.valueOf(e.getMessage()));
             }
         }
     }

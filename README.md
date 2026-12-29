@@ -1,7 +1,7 @@
 # CipherForward
 
-Watches a mailbox and forwards every new message to another address, encrypted as PGP/MIME (RFC 3156) to an
-OpenPGP public key you choose. It supports OpenPGP v6 (RFC 9580) and post-quantum keys (RFC 9980), as well as
+Watches one or more mailboxes and forwards every new message to another address, encrypted as PGP/MIME (RFC 3156) to
+an OpenPGP public key you choose. It supports OpenPGP v6 (RFC 9580) and post-quantum keys (RFC 9980), as well as
 older v4 keys.
 
 | Platform | File | How to run |
@@ -16,8 +16,8 @@ The Windows program is not code-signed, so SmartScreen may warn the first time: 
 
 The setup opens by itself and has four steps:
 
-1. **Mailbox:** the address to watch and its password. Server names are filled in for Gmail, Fastmail, Yahoo, iCloud
-   and GMX. Many providers require an *app password*; for Gmail turn on 2-Step Verification, then create one at
+1. **Mailbox:** the address to watch and its password. Server names are filled in for Gmail, Fastmail, Yahoo, AOL,
+   iCloud, GMX and WEB.DE. Many providers require an *app password*; for Gmail turn on 2-Step Verification, then create one at
    <https://myaccount.google.com/apppasswords>. The login is checked at once.
 2. **Destination:** the address to forward to and its **public** key. You are warned if the key names another address.
    Compare the fingerprint. In Proton Mail on the web, export it under *Settings*, *All settings*, *Encryption and
@@ -28,11 +28,22 @@ The setup opens by itself and has four steps:
 
 *Change setup* repeats these steps later, and *Options* holds everything else.
 
+### Several mailboxes
+
+*Add mailbox* opens the same four steps for another address, also at another provider. Destination, key and format are
+filled in from the mailbox that is already there, so no new test is needed; you can also choose another destination.
+
+- All mailboxes are watched at the same time. If one provider is unreachable or rejects the password, the others go on.
+- On Windows and in Java, select a mailbox in the list and use the buttons below it. On Android, use *Manage*.
+- *Remove* deletes the stored password, key and history of a mailbox. It never touches mail on the server.
+- The destination cannot itself be a watched mailbox, because its mail would be forwarded again and again.
+
 Microsoft accounts (Outlook.com, Hotmail, Microsoft 365) are not supported: they no longer accept passwords for
-IMAP.
+IMAP. A way around may be a forwarding rule at Microsoft to a mailbox that CipherForward watches; that first step is
+not encrypted by CipherForward.
 
 On Android, *Options* selects between a check about every 15 minutes and an almost instant mode with a permanent
-notification. For the instant mode, also allow unrestricted battery use. Some manufacturers stop background apps
+notification. The choice applies to all mailboxes. For the instant mode, also allow unrestricted battery use. Some manufacturers stop background apps
 regardless; see <https://dontkillmyapp.com>.
 
 ### The three formats
@@ -55,6 +66,11 @@ Copy `desktop/cipherforward.conf.example`, edit it (`forward.format` selects the
 
     java -jar cipherforward.jar --headless --config cipherforward.conf --test
     java -jar cipherforward.jar --headless --config cipherforward.conf
+
+For several mailboxes, write one file for each and repeat `--config`. Each file needs its own `data.dir` and an
+`imap.password-file`, because the password variable cannot serve several mailboxes:
+
+    java -jar cipherforward.jar --headless --config gmail.conf --config yahoo.conf
 
 `--once` checks a single time and exits. Exit codes: 0 success, 1 runtime failure, 2 wrong configuration.
 

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
     <ScrollView android:id="@+id/page_options" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="20dp" android:paddingBottom="24dp">
-            <TextView style="@style/Title" android:text="@string/t_options" />
+            <TextView android:id="@+id/title" style="@style/Title" />
             <TextView style="@style/Heading" android:text="@string/h_sync" />
             <RadioGroup android:id="@+id/sync_mode" android:layout_width="match_parent" android:layout_height="wrap_content">
                 <RadioButton android:id="@+id/sync_periodic" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/r_sync_periodic" />

@@ -38,35 +38,57 @@ final class Schedule {
         return new Constraints.Builder().setRequiredNetworkRequest(any, NetworkType.CONNECTED).build();
     }
 
-    static void apply(Context c) throws IOException {
-        Profile p = App.of(c).profile();
+    /** @param changed the id of a mailbox whose settings changed, so that it starts anew; null if it is not only one */
+    static void apply(Context c, String changed) throws IOException {
+        boolean any = false;
+        boolean instant = false;
+        IOException damaged = null;
+        for (Profile p : App.of(c).profiles().list()) {
+            try {
+                if (p.enabled()) {
+                    any = true;
+                    instant |= p.settings().syncMode == SyncMode.INSTANT;
+                }
+            } catch (IOException e) {
+                damaged = e; // The others go on.
+            }
+        }
         WorkManager wm = WorkManager.getInstance(c);
-        if (!p.enabled()) {
+        Intent watch = new Intent(c, WatchService.class);
+        if (any) {
+            // Also runs in instant mode, to wake or replace a connection that Android put to sleep.
+            wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
+                new PeriodicWorkRequest.Builder(SyncWorker.class, 15, TimeUnit.MINUTES).setConstraints(online())
+                    .build());
+        } else {
             wm.cancelUniqueWork(PERIODIC);
             wm.cancelUniqueWork(NOW);
-            c.stopService(new Intent(c, WatchService.class));
-            return;
         }
-        // Also runs in instant mode, to wake or replace a connection that Android put to sleep.
-        wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
-            new PeriodicWorkRequest.Builder(SyncWorker.class, 15, TimeUnit.MINUTES).setConstraints(online()).build());
-        if (p.settings().syncMode == SyncMode.INSTANT) {
+        if (instant) {
             try {
-                ContextCompat.startForegroundService(c, new Intent(c, WatchService.class));
+                ContextCompat.startForegroundService(c, watch.putExtra(WatchService.CHANGED, changed));
             } catch (IllegalStateException e) {
                 // Android refuses this from the background; the periodic check still forwards.
             }
         } else {
-            c.stopService(new Intent(c, WatchService.class));
-            checkNow(c);
+            c.stopService(watch);
+            if (any) {
+                // After a check that may be running: that one does not know a new mailbox yet.
+                check(c, ExistingWorkPolicy.APPEND_OR_REPLACE);
+            }
+        }
+        if (damaged != null) {
+            throw damaged;
         }
     }
 
-    /** Runs at once, even without a network, so that the user sees the result or the error. */
     static void checkNow(Context c) {
-        if (!WatchService.checkNow()) {
-            WorkManager.getInstance(c).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP,
-                new OneTimeWorkRequest.Builder(SyncWorker.class).addTag(NOW).build());
-        }
+        check(c, ExistingWorkPolicy.KEEP);
+    }
+
+    /** Runs at once, even without a network, so that the user sees the result or the error. */
+    private static void check(Context c, ExistingWorkPolicy policy) {
+        WorkManager.getInstance(c).enqueueUniqueWork(NOW, policy,
+            new OneTimeWorkRequest.Builder(SyncWorker.class).addTag(NOW).build());
     }
 }

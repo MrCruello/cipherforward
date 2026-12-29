@@ -1,4 +1,5 @@
 # CipherForward server configuration (UTF-8). Relative paths start at this file's folder.
+# For several mailboxes, write one file for each and repeat --config. Each needs its own data.dir.
 
 imap.host=imap.example.org
 imap.port=993
@@ -6,7 +7,7 @@ imap.port=993
 imap.security=TLS
 imap.user=me@example.org
 imap.folder=INBOX
-# Or set the environment variable CIPHERFORWARD_IMAP_PASSWORD instead.
+# Or, with only one mailbox, set the environment variable CIPHERFORWARD_IMAP_PASSWORD instead.
 imap.password-file=imap-password.txt
 
 smtp.host=smtp.example.org

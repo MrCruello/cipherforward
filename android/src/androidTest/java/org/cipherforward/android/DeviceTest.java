@@ -25,6 +25,7 @@ import org.bouncycastle.openpgp.api.OpenPGPMessageProcessor;
 import org.bouncycastle.openpgp.api.bc.BcOpenPGPApi;
 import org.bouncycastle.openpgp.api.bc.BcOpenPGPImplementation;
 import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
 import org.cipherforward.core.config.Settings;
 import org.cipherforward.core.engine.EngineListener;
 import org.cipherforward.core.pgp.PgpEncryptor;
@@ -91,7 +92,7 @@ public class DeviceTest {
         File dir = newDir("profile");
         File ca = new File(dir, "ca.pem");
         Files.write(ca.toPath(), android.util.Base64.decode(args.getString("mailCa"), android.util.Base64.DEFAULT));
-        Profile p = new Profile(dir, new AndroidSecrets(dir));
+        Profile p = new Profiles(dir, AndroidSecrets::new).create();
         Settings s = new Settings();
         s.imapHost = s.smtpHost = args.getString("mailHost");
         s.imapPort = 3993;

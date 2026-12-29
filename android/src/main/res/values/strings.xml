@@ -1,7 +1,7 @@
 <resources>
     <string name="r_sync_periodic">About every 15 minutes (saves battery)</string>
     <string name="r_sync_instant">Almost instantly (shows a permanent notification)</string>
-    <string name="h_sync">How quickly to forward</string>
+    <string name="h_sync">How quickly to forward (all mailboxes)</string>
     <string name="t_mailbox">1. Which mailbox should be forwarded?</string>
     <string name="l_email">Email address</string>
     <string name="l_password">Password or app password</string>
@@ -32,7 +32,7 @@
     <string name="t_start">4. Ready to start</string>
     <string name="b_back">Back</string>
     <string name="b_next">Continue</string>
-    <string name="t_options">Options</string>
+    <string name="options_for">Options for %1$s</string>
     <string name="b_battery">Allow unrestricted battery use</string>
     <string name="l_imap_folder">Folder to watch</string>
     <string name="h_msg">Forwarded message</string>
@@ -74,7 +74,24 @@
     <string name="checking">Checking the login…</string>
     <string name="sending">Sending…</string>
     <string name="sent">Sent to %1$s. They can take a few minutes.</string>
-    <string name="route">%1$s → %2$s (format %3$s)</string>
+    <string name="route">→ %1$s (format %2$s)</string>
+    <string name="b_add">Add mailbox</string>
+    <string name="b_manage">Manage</string>
+    <string name="manage_one">Manage %1$s</string>
+    <string name="b_remove">Remove</string>
+    <string name="remove_ask">Remove %1$s from the list?\n\nIts password, key and history are deleted here, and its new mail is no longer forwarded. Mail in the mailbox is not touched.</string>
+    <string name="start_all">Start all</string>
+    <string name="stop_all">Stop all</string>
+    <string name="no_mailbox">No mailbox</string>
+    <string name="watching_some">Mailboxes watched: %1$d of %2$d</string>
+    <plurals name="watching_several">
+        <item quantity="one">Watching %d mailbox</item>
+        <item quantity="other">Watching %d mailboxes</item>
+    </plurals>
+    <string name="key_offer">These mailboxes forward to the same address with a different key:%1$s\n\nUse the new key for them too?</string>
+    <string name="use_new_key">Use the new key</string>
+    <string name="keep_keys">Keep their key</string>
+    <string name="problem_title_one">Mail from %1$s is not being forwarded</string>
     <string name="need_login">Enter the email address and its password.</string>
     <string name="need_key">Choose the public key.</string>
     <string name="wrong_key">This key is for %1$s, not for %2$s. Mail encrypted with it is probably unreadable there.</string>

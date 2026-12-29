@@ -16,24 +16,25 @@ import androidx.core.app.NotificationCompat;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
+import org.cipherforward.core.config.Settings;
+import org.cipherforward.core.config.Settings.SyncMode;
 import org.cipherforward.core.engine.EngineListener;
+import org.cipherforward.core.engine.ForwardingEngine;
 
 /** Holds what the screen, the periodic check and the watching service share. */
-public final class App extends Application implements EngineListener {
+public final class App extends Application {
     static final String CHANNEL_WATCH = "watch";
     private static final String CHANNEL_PROBLEMS = "problems";
-    private static final int PROBLEM_ID = 2;
 
-    /** Only the holder may run an engine: two at once would forward everything twice. */
-    final ReentrantLock engineLock = new ReentrantLock();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private Profile profile;
+    private final Map<String, Mailbox> mailboxes = new HashMap<>();
+    private Profiles profiles;
     private Runnable observer;
-    volatile State state = State.STOPPED;
-    volatile String detail = "";
 
     static App of(Context c) {
         return (App) c.getApplicationContext();
@@ -49,12 +50,51 @@ public final class App extends Application implements EngineListener {
             NotificationManager.IMPORTANCE_DEFAULT));
     }
 
-    synchronized Profile profile() throws IOException {
-        if (profile == null) {
-            File dir = new File(getFilesDir(), "profile");
-            profile = new Profile(dir, new AndroidSecrets(dir));
+    synchronized Profiles profiles() throws IOException {
+        if (profiles == null) {
+            profiles = new Profiles(new File(getFilesDir(), "profile"), AndroidSecrets::new);
         }
-        return profile;
+        return profiles;
+    }
+
+    synchronized Mailbox mailbox(String id) {
+        return mailboxes.computeIfAbsent(id, i -> new Mailbox(this, i));
+    }
+
+    /** The speed is common to all mailboxes. */
+    void setSyncMode(SyncMode mode) throws IOException {
+        for (Profile p : profiles().list()) {
+            Settings s = p.settings();
+            if (s.syncMode != mode) {
+                s.syncMode = mode;
+                p.saveSettings(s);
+            }
+        }
+    }
+
+    /** Stops forwarding a mailbox and deletes what is stored about it, once its engine has ended. */
+    void remove(Profile p) throws IOException {
+        Mailbox m = mailbox(p.id());
+        p.setEnabled(false);
+        Schedule.apply(this, p.id());
+        new Thread(() -> {
+            ForwardingEngine e = m.engine;
+            if (e != null) {
+                e.stop();
+            }
+            m.lock.lock();
+            try {
+                profiles().remove(p);
+                m.state = EngineListener.State.STOPPED;
+                m.detail = "";
+                clearProblem(m);
+            } catch (IOException problem) {
+                m.onEvent(EngineListener.Level.ERROR, String.valueOf(problem.getMessage()));
+            } finally {
+                m.lock.unlock();
+            }
+            notifyObserver();
+        }, "remove").start();
     }
 
     /** Called on the main thread whenever something changes, while the screen is visible. */
@@ -70,29 +110,6 @@ public final class App extends Application implements EngineListener {
         });
     }
 
-    @Override
-    public void onState(State s, String d) {
-        state = s;
-        detail = d;
-        if (s == State.WATCHING) {
-            getSystemService(NotificationManager.class).cancel(PROBLEM_ID);
-        }
-        notifyObserver();
-    }
-
-    @Override
-    public void onEvent(Level level, String text) {
-        try {
-            profile().log().add(level, text);
-        } catch (IOException e) {
-            // Without storage there is no history to add to.
-        }
-        if (level == Level.ERROR) {
-            showProblem(text);
-        }
-        notifyObserver();
-    }
-
     /** The same intent as the app icon's, so that it returns to an open setup instead of covering it. */
     PendingIntent openScreen() {
         Intent icon = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -100,15 +117,32 @@ public final class App extends Application implements EngineListener {
         return PendingIntent.getActivity(this, 0, icon, PendingIntent.FLAG_IMMUTABLE);
     }
 
-    void showProblem(String text) {
+    void clearProblem(Mailbox m) {
+        getSystemService(NotificationManager.class).cancel(m.notificationId());
+    }
+
+    void showProblem(Mailbox m, String text) {
+        String title = getString(R.string.problem_title);
+        try {
+            Profile p = m.profile();
+            if (p != null && profiles().list().size() > 1) {
+                title = getString(R.string.problem_title_one, p.name());
+            }
+        } catch (IOException e) {
+            // The general title is right as well.
+        }
+        showProblem(m.notificationId(), title, text);
+    }
+
+    void showProblem(int id, String title, String text) {
         if (Build.VERSION.SDK_INT >= 33
             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             return;
         }
-        getSystemService(NotificationManager.class).notify(PROBLEM_ID,
+        getSystemService(NotificationManager.class).notify(id,
             new NotificationCompat.Builder(this, CHANNEL_PROBLEMS)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(R.string.problem_title))
+                .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(openScreen())

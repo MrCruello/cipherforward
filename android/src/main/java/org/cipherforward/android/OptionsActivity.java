@@ -28,13 +28,23 @@ public final class OptionsActivity extends Screen {
         click(R.id.battery, () -> Battery.openSettings(this));
         click(R.id.cancel, this::finish);
         click(R.id.save, this::save);
-        if (saved == null) {
-            try {
-                load(App.of(this).profile().settings());
-            } catch (IOException e) {
-                dialog(String.valueOf(e.getMessage()));
+        try {
+            Profile profile = profile();
+            if (profile == null) {
+                finish(); // removed meanwhile
+                return;
             }
+            set(R.id.title, getString(R.string.options_for, profile.name()));
+            if (saved == null) {
+                load(profile.settings());
+            }
+        } catch (IOException e) {
+            dialog(String.valueOf(e.getMessage()));
         }
+    }
+
+    private Profile profile() throws IOException {
+        return App.of(this).profiles().find(getIntent().getStringExtra(SetupActivity.MAILBOX_ID));
     }
 
     private void choose(int group, int button) {
@@ -64,7 +74,11 @@ public final class OptionsActivity extends Screen {
 
     private void save() {
         try {
-            Profile profile = App.of(this).profile();
+            Profile profile = profile();
+            if (profile == null) {
+                finish();
+                return;
+            }
             Settings s = profile.settings();
             s.syncMode = checked(R.id.sync_instant) ? SyncMode.INSTANT : SyncMode.PERIODIC;
             s.imapFolder = text(R.id.imap_folder);
@@ -76,13 +90,15 @@ public final class OptionsActivity extends Screen {
             s.afterForward = AfterForward.values()[chosen(AFTER)];
             s.moveFolder = text(R.id.move_folder);
             List<String> problems = s.problems();
+            problems.addAll(App.of(this).profiles().problems(profile, s));
             if (!problems.isEmpty()) {
                 dialog(String.join("\n", problems));
                 return;
             }
             profile.key().checkUsable(s.requirePostQuantum);
             profile.saveSettings(s);
-            Schedule.apply(this);
+            App.of(this).setSyncMode(s.syncMode);
+            Schedule.apply(this, profile.id());
             finish();
         } catch (IOException | ForwardException e) {
             dialog(String.valueOf(e.getMessage()));

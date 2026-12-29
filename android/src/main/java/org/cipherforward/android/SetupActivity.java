@@ -1,5 +1,6 @@
 package org.cipherforward.android;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
@@ -24,6 +25,7 @@ import java.util.concurrent.Executors;
 
 import org.cipherforward.core.ForwardException;
 import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
 import org.cipherforward.core.config.ProviderPresets;
 import org.cipherforward.core.config.Settings;
 import org.cipherforward.core.config.Settings.Security;
@@ -41,6 +43,7 @@ import org.cipherforward.core.pgp.RecipientKey.Owner;
  * Nothing is stored before the last page, so forwarding with the previous setup goes on until then.
  */
 public final class SetupActivity extends Screen {
+    static final String MAILBOX_ID = "mailbox";
     private static final int MAILBOX = 0;
     private static final int DESTINATION = 1;
     private static final int FORMATS = 2;
@@ -50,11 +53,11 @@ public final class SetupActivity extends Screen {
     private static final int[] READABLE = {R.id.read_a, R.id.read_b, R.id.read_c};
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private Profiles profiles;
     private Profile profile;
     private RecipientKey key;
     private int page;
-    /** Destination and key that are already in use, that test messages were sent to, and that the ticks belong to. */
-    private String storedTarget = "";
+    /** Destination and key that test messages were sent to, and that the ticks belong to. */
     private String sentTarget = "";
     private String tickedTarget = "";
 
@@ -70,18 +73,16 @@ public final class SetupActivity extends Screen {
         super.onCreate(saved);
         Settings stored;
         try {
-            profile = App.of(this).profile();
-            stored = profile.settings();
+            profiles = App.of(this).profiles();
+            // Also continues a new mailbox if Android ended the app during its setup.
+            profile = profiles.open(getIntent().getStringExtra(MAILBOX_ID));
+            stored = profiles.startingSettings(profile);
         } catch (IOException e) {
             finish();
             return;
         }
-        RecipientKey storedKey = storedKey();
-        if (storedKey != null) {
-            storedTarget = target(storedKey, stored.destination);
-        }
         if (saved == null) {
-            key = storedKey;
+            key = storedKey();
             prefill(stored);
         } else {
             // The user leaves for the mail app to read the test messages, and Android may end this one meanwhile.
@@ -154,12 +155,19 @@ public final class SetupActivity extends Screen {
     @Override
     protected void onDestroy() {
         worker.shutdown();
+        if (isFinishing() && profile != null) {
+            try {
+                profiles.discard(profile); // does nothing if the setup was completed
+            } catch (IOException e) {
+                // Deleted at the next start instead.
+            }
+        }
         super.onDestroy();
     }
 
     private RecipientKey storedKey() {
         try {
-            return profile.key();
+            return profiles.startingKey(profile);
         } catch (IOException | ForwardException e) {
             return null; // The user chooses it again.
         }
@@ -291,7 +299,7 @@ public final class SetupActivity extends Screen {
     private Settings read() {
         Settings s;
         try {
-            s = profile.settings();
+            s = profiles.startingSettings(profile);
         } catch (IOException e) {
             s = new Settings();
         }
@@ -330,6 +338,7 @@ public final class SetupActivity extends Screen {
         // Only the mailbox is complete at this point.
         s.destination = "someone@example.org";
         List<String> problems = s.problems();
+        problems.addAll(profiles.problems(profile, s));
         if (!problems.isEmpty()) {
             dialog(String.join("\n", problems));
             return;
@@ -409,6 +418,7 @@ public final class SetupActivity extends Screen {
         showKey();
         Settings s = read();
         List<String> problems = s.problems();
+        problems.addAll(profiles.problems(profile, s));
         if (key == null) {
             problems.add(getString(R.string.need_key));
         }
@@ -435,12 +445,8 @@ public final class SetupActivity extends Screen {
 
     // ---- 3. Formats
 
-    private static String target(RecipientKey key, String destination) {
-        return key == null ? "" : key.fingerprint() + " " + destination;
-    }
-
     private String target() {
-        return target(key, text(R.id.destination));
+        return key == null ? "" : key.fingerprint() + " " + text(R.id.destination);
     }
 
     /** Answers for another key or address do not count any more. */
@@ -448,7 +454,7 @@ public final class SetupActivity extends Screen {
         if (!target().equals(tickedTarget)) {
             tickedTarget = target();
             check(R.id.read_none, false);
-            MailFormat stored = target().equals(storedTarget) ? read().format : null;
+            MailFormat stored = profiles.knownFormat(key, text(R.id.destination));
             for (int i = 0; i < READABLE.length; i++) {
                 check(READABLE[i], MailFormat.values()[i] == stored);
             }
@@ -483,7 +489,7 @@ public final class SetupActivity extends Screen {
     }
 
     private void checkFormats() {
-        if (!target().equals(sentTarget) && !target().equals(storedTarget)) {
+        if (!target().equals(sentTarget) && profiles.knownFormat(key, text(R.id.destination)) == null) {
             dialog(getString(R.string.need_send));
         } else if (checked(R.id.read_none)) {
             new MaterialAlertDialogBuilder(this)
@@ -510,12 +516,13 @@ public final class SetupActivity extends Screen {
             profile.saveKey(key);
             profile.saveSettings(s);
             profile.setEnabled(true);
-            Schedule.apply(this);
+            App.of(this).setSyncMode(s.syncMode);
+            Schedule.apply(this, profile.id());
         } catch (IOException | ForwardException e) {
             dialog(String.valueOf(e.getMessage()));
             return;
         }
-        setResult(RESULT_OK);
+        setResult(RESULT_OK, new Intent().putExtra(MAILBOX_ID, profile.id()));
         finish();
     }
 }
