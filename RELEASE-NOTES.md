@@ -16,10 +16,11 @@ After the update, your mailboxes go on forwarding as before. Setup is described 
 ## Known limits
 
 - Tested against a local mail server, under Wine and on an Android emulator. That Proton Mail can read format C was confirmed with a real account.
-- Erasing originals was also confirmed with real mailboxes on Windows. The Android app of this version was tested on an emulator only.
+- Erasing originals and showing the original sender were also confirmed with real mailboxes on Windows. The Android app of this version was tested on an emulator only.
+- Some mail providers may distrust a foreign address in the sender's name. If forwarded mail lands in spam, switch *Show the original sender* off.
 - Outlook.com and Microsoft 365 do not work, because they do not accept password logins. Gmail and similar services need an app password.
 - Many mail programs, including GnuPG, cannot read RFC 9980 post-quantum messages yet.
-- The sending and destination addresses, the time and a generic subject (or the real one, if you choose so) stay readable.
+- The sending and destination addresses, the time and a generic subject stay readable. If you choose so, the real subject and the original sender are readable, too.
 - The Windows files are not signed, so Windows may show a warning.
 - If you installed an earlier test build of the Android app, uninstall it first and set the app up again.
 
