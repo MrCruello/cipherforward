@@ -47,6 +47,9 @@ final class Mailbox implements EngineListener {
 
     @Override
     public void onState(State s, String d) {
+        if (s == State.STOPPED && state == State.ERROR) {
+            return; // What the user has to solve stays visible until the next attempt.
+        }
         state = s;
         detail = d;
         if (s == State.WATCHING) {
