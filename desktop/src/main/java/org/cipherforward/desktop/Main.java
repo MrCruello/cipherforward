@@ -7,13 +7,15 @@ import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 
 import com.formdev.flatlaf.FlatLightLaf;
 import com.sun.jna.Platform;
-import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
 
 public final class Main {
     private static final String USAGE = String.join(System.lineSeparator(),
@@ -22,13 +24,14 @@ public final class Main {
         "  (no options)                   open the window",
         "  --minimized                    open in the notification area",
         "  --data-dir <folder>            where the window version keeps its settings",
-        "  --headless --config <file>     run without a window, until stopped",
+        "  --headless --config <file>     run without a window, until stopped; repeat --config <file> for each",
+        "                                 further mailbox",
         "  --once                         with --headless: check once and exit",
         "  --test                         with --headless: check key and logins, forward nothing",
         "  --help                         show this text");
 
     /** Held for the life of the process. */
-    private static FileLock lock;
+    private static final List<FileLock> LOCKS = new ArrayList<>();
 
     private Main() {
     }
@@ -37,7 +40,7 @@ public final class Main {
         boolean headless = false;
         boolean minimized = false;
         HeadlessRunner.Mode mode = HeadlessRunner.Mode.WATCH;
-        String config = null;
+        List<File> configs = new ArrayList<>();
         File data = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -45,20 +48,20 @@ public final class Main {
                 case "--minimized": minimized = true; break;
                 case "--once": mode = HeadlessRunner.Mode.ONCE; break;
                 case "--test": mode = HeadlessRunner.Mode.TEST; break;
-                case "--config": config = value(args, ++i); break;
+                case "--config": configs.add(new File(value(args, ++i))); break;
                 case "--data-dir": data = new File(value(args, ++i)); break;
                 case "--help": System.out.println(USAGE); return;
                 default: usageError("Unknown option: " + args[i]);
             }
         }
         if (headless) {
-            if (config == null) {
+            if (configs.isEmpty()) {
                 usageError("--headless needs --config <file>.");
             }
             System.setProperty("java.awt.headless", "true");
-            System.exit(HeadlessRunner.run(new File(config), mode));
+            System.exit(HeadlessRunner.run(configs, mode));
         }
-        if (config != null || mode != HeadlessRunner.Mode.WATCH) {
+        if (!configs.isEmpty() || mode != HeadlessRunner.Mode.WATCH) {
             usageError("--config, --once and --test need --headless.");
         }
         if (GraphicsEnvironment.isHeadless()) {
@@ -84,12 +87,13 @@ public final class Main {
         Files.createDirectories(dir.toPath());
         @SuppressWarnings("resource") // closing the file would release the lock
         RandomAccessFile f = new RandomAccessFile(new File(dir, "lock"), "rw");
+        FileLock lock = null;
         try {
             lock = f.getChannel().tryLock();
         } catch (OverlappingFileLockException e) {
-            lock = null;
+            // Held by this process for another mailbox.
         }
-        return lock != null;
+        return lock != null && LOCKS.add(lock);
     }
 
     private static void startWindow(File dir, boolean minimized) {
@@ -101,7 +105,7 @@ public final class Main {
                         + "notification area.", "CipherForward", JOptionPane.INFORMATION_MESSAGE);
                     System.exit(1);
                 }
-                new MainWindow(new Profile(dir, new DesktopSecrets(dir))).open(minimized);
+                new MainWindow(new Profiles(dir, DesktopSecrets::new)).open(minimized);
             } catch (IOException e) {
                 JOptionPane.showMessageDialog(null, e.getMessage(), "CipherForward", JOptionPane.ERROR_MESSAGE);
                 System.exit(1);

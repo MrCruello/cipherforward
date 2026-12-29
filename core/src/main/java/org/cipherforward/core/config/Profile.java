@@ -18,19 +18,56 @@ import org.cipherforward.core.mail.Credentials;
 import org.cipherforward.core.pgp.KeyProblemException;
 import org.cipherforward.core.pgp.RecipientKey;
 
-/** Everything the app stores, in one folder. Shared by the desktop and Android apps. */
+/** Everything stored for one watched mailbox, in one folder. Shared by the desktop and Android apps. */
 public final class Profile {
+    private static final String[] FILES = {"secret-imap", "secret-smtp", "recipient.asc", "state.properties",
+        "activity.log", "settings.properties"};
+
+    private final String id;
     private final File dir;
     private final SecretStore secrets;
     private final StateStore state;
     private final ActivityLog log;
 
-    public Profile(File dir, SecretStore secrets) throws IOException {
+    /** @param installId identifies this installation in sent mail, unless the folder already has one; or null */
+    Profile(String id, File dir, SecretStore secrets, String installId) throws IOException {
+        this.id = id;
         Files.createDirectories(dir.toPath());
         this.dir = dir;
         this.secrets = secrets;
-        this.state = new StateStore(new File(dir, "state.properties"));
+        this.state = new StateStore(new File(dir, "state.properties"), installId);
         this.log = new ActivityLog(new File(dir, "activity.log"));
+    }
+
+    public String id() {
+        return id;
+    }
+
+    /** What to call this mailbox: its address. */
+    public String name() {
+        try {
+            String address = settings().fromAddress;
+            return address.isEmpty() ? "Mailbox " + id : address;
+        } catch (IOException e) {
+            return "Mailbox " + id;
+        }
+    }
+
+    /** Whether a setup was completed. True as well if the settings are damaged, so that the user sees that. */
+    public boolean listed() {
+        try {
+            Settings s = settings();
+            return !s.imapHost.isEmpty() && !s.destination.isEmpty();
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    /** The settings go last: if this fails half way, the mailbox is still listed and can be removed again. */
+    synchronized void delete() throws IOException {
+        for (String name : FILES) {
+            Files.deleteIfExists(new File(dir, name).toPath());
+        }
     }
 
     public StateStore state() {
@@ -47,6 +84,8 @@ public final class Profile {
         if (f.exists()) {
             try (InputStream in = new FileInputStream(f)) {
                 p.load(in);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("The settings file is damaged: " + e.getMessage(), e);
             }
         }
         return p;
@@ -61,12 +100,9 @@ public final class Profile {
     }
 
     /** Whether the setup has been completed. A key or password that cannot be read has to be entered again. */
-    public boolean configured() throws IOException {
-        if (!settings().problems().isEmpty()) {
-            return false;
-        }
+    public boolean configured() {
         try {
-            return key() != null && !loadSecret("imap").isEmpty();
+            return settings().problems().isEmpty() && key() != null && !loadSecret("imap").isEmpty();
         } catch (IOException | KeyProblemException e) {
             return false;
         }

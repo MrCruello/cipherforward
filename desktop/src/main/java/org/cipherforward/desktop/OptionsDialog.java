@@ -16,12 +16,14 @@ import javax.swing.SpinnerNumberModel;
 
 import org.cipherforward.core.ForwardException;
 import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
 import org.cipherforward.core.config.Settings;
 import org.cipherforward.core.config.Settings.AfterForward;
 import org.cipherforward.core.mime.MailFormat;
 
 /** Everything that has a sensible default. */
 final class OptionsDialog {
+    private final Profiles profiles;
     private final Profile profile;
     private final JDialog dialog;
     private final Settings settings;
@@ -36,12 +38,13 @@ final class OptionsDialog {
     private final JComboBox<String> after = new JComboBox<>(
         new String[] {"Leave it untouched", "Mark it as read", "Move it to a folder"});
     private final JTextField moveFolder = new JTextField(28);
-    private final JCheckBox autoStart = new JCheckBox("Start with Windows");
+    private final JCheckBox autoStart = new JCheckBox("Start with Windows (all mailboxes)");
 
-    private OptionsDialog(JFrame parent, Profile profile) throws IOException {
+    private OptionsDialog(JFrame parent, Profiles profiles, Profile profile) throws IOException {
+        this.profiles = profiles;
         this.profile = profile;
         this.settings = profile.settings();
-        this.dialog = new JDialog(parent, "Options", true);
+        this.dialog = new JDialog(parent, "Options for " + profile.name(), true);
         folder.setText(settings.imapFolder);
         subject.setText(settings.outerSubject);
         format.setSelectedItem(settings.format);
@@ -80,8 +83,8 @@ final class OptionsDialog {
     }
 
     /** Returns whether the options were changed and stored. */
-    static boolean edit(JFrame parent, Profile profile) throws IOException {
-        OptionsDialog d = new OptionsDialog(parent, profile);
+    static boolean edit(JFrame parent, Profiles profiles, Profile profile) throws IOException {
+        OptionsDialog d = new OptionsDialog(parent, profiles, profile);
         d.dialog.setVisible(true);
         return d.saved;
     }
@@ -96,6 +99,7 @@ final class OptionsDialog {
         settings.afterForward = AfterForward.values()[after.getSelectedIndex()];
         settings.moveFolder = moveFolder.getText().trim();
         List<String> problems = settings.problems();
+        problems.addAll(profiles.problems(profile, settings));
         if (!problems.isEmpty()) {
             Ui.warn(dialog, String.join("\n", problems));
             return;

@@ -36,6 +36,7 @@ import javax.swing.SwingUtilities;
 
 import org.cipherforward.core.ForwardException;
 import org.cipherforward.core.config.Profile;
+import org.cipherforward.core.config.Profiles;
 import org.cipherforward.core.config.ProviderPresets;
 import org.cipherforward.core.config.Settings;
 import org.cipherforward.core.config.Settings.Security;
@@ -57,6 +58,7 @@ final class SetupWindow {
     private static final int FORMATS = 2;
     private static final int START = 3;
 
+    private final Profiles profiles;
     private final Profile profile;
     private final Consumer<Boolean> whenClosed;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "setup"));
@@ -98,16 +100,16 @@ final class SetupWindow {
     private final Settings settings;
     private Credentials credentials;
     private RecipientKey key;
-    /** Destination and key that are already in use, that test messages were sent to, and that the ticks belong to. */
-    private String storedTarget = "";
+    /** Destination and key that test messages were sent to, and that the ticks belong to. */
     private String sentTarget = "";
     private String tickedTarget = "";
 
     /** @param whenClosed told whether the setup was completed and stored */
-    SetupWindow(Profile profile, Consumer<Boolean> whenClosed) throws IOException {
+    SetupWindow(Profiles profiles, Profile profile, Consumer<Boolean> whenClosed) throws IOException {
+        this.profiles = profiles;
         this.profile = profile;
         this.whenClosed = whenClosed;
-        this.settings = profile.settings();
+        this.settings = profiles.startingSettings(profile);
         for (MailFormat f : MailFormat.values()) {
             readable.add(new JCheckBox("I can read Test " + f));
         }
@@ -238,9 +240,9 @@ final class SetupWindow {
         if (page == FORMATS && !target().equals(tickedTarget)) {
             tickedTarget = target();
             none.setSelected(false);
+            MailFormat known = profiles.knownFormat(key, settings.destination);
             for (int i = 0; i < readable.size(); i++) {
-                readable.get(i).setSelected(target().equals(storedTarget)
-                    && settings.format == MailFormat.values()[i]);
+                readable.get(i).setSelected(known == MailFormat.values()[i]);
             }
         }
     }
@@ -318,16 +320,13 @@ final class SetupWindow {
             // Then the user enters them again.
         }
         try {
-            key = profile.key();
+            key = profiles.startingKey(profile);
         } catch (IOException | ForwardException e) {
             // Likewise.
         }
         special.setSelected(!imapUser.getText().isEmpty() || !smtpUser.getText().isEmpty()
             || smtpPassword.getPassword().length > 0 || !caFile.getText().isEmpty());
         specialForm.setVisible(special.isSelected());
-        if (key != null) {
-            storedTarget = target();
-        }
         showKey();
     }
 
@@ -388,8 +387,10 @@ final class SetupWindow {
         // Only the mailbox is complete at this point.
         Settings probe = Settings.fromProperties(settings.toProperties());
         probe.destination = "someone@example.org";
-        if (!probe.problems().isEmpty()) {
-            error(String.join("\n", probe.problems()));
+        List<String> problems = probe.problems();
+        problems.addAll(profiles.problems(profile, probe));
+        if (!problems.isEmpty()) {
+            error(String.join("\n", problems));
             return;
         }
         run("Checking the login...", () -> {
@@ -455,6 +456,7 @@ final class SetupWindow {
         showKey();
         settings.destination = destination.getText().trim();
         List<String> problems = settings.problems();
+        problems.addAll(profiles.problems(profile, settings));
         if (key == null) {
             problems.add("Choose the public key.");
         }
@@ -499,7 +501,7 @@ final class SetupWindow {
                 best = f;
             }
         }
-        if (!target().equals(sentTarget) && !target().equals(storedTarget)) {
+        if (!target().equals(sentTarget) && profiles.knownFormat(key, settings.destination) == null) {
             error("Send the test messages first.");
         } else if (none.isSelected()) {
             if (Ui.second(frame, "Forwarding cannot start, because you could not read the messages.\n\n"

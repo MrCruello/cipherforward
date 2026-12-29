@@ -35,6 +35,18 @@ public final class ProviderPresets {
             case "mac.com":
                 servers(s, "imap.mail.me.com", "smtp.mail.me.com", 587, Security.STARTTLS);
                 return "iCloud needs an app-specific password, created at account.apple.com.";
+            case "aol.com":
+                servers(s, "imap.aol.com", "smtp.aol.com", 465, Security.TLS);
+                return "AOL needs an app password, created under Account security.";
+            case "gmx.de":
+            case "gmx.net":
+            case "gmx.at":
+            case "gmx.ch":
+                servers(s, "imap.gmx.net", "mail.gmx.net", 465, Security.TLS);
+                return "First allow POP3 and IMAP access in the GMX web settings, under E-Mail empfangen.";
+            case "web.de":
+                servers(s, "imap.web.de", "smtp.web.de", 465, Security.TLS);
+                return "First allow POP3 and IMAP access in the WEB.DE web settings, under E-Mail empfangen.";
             case "gmx.com":
                 servers(s, "imap.gmx.com", "mail.gmx.com", 465, Security.TLS);
                 return "Turn on IMAP access in the GMX web settings first.";

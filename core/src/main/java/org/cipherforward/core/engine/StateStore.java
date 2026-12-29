@@ -37,6 +37,11 @@ public final class StateStore {
     private byte[] lastSent;
 
     public StateStore(File file) throws IOException {
+        this(file, null);
+    }
+
+    /** @param installId used if the file does not contain one yet; null means a new one */
+    public StateStore(File file, String installId) throws IOException {
         this.file = file;
         if (file.exists()) {
             try (InputStream in = new FileInputStream(file)) {
@@ -46,7 +51,7 @@ public final class StateStore {
             }
         }
         if (p.getProperty("install.id") == null) {
-            p.setProperty("install.id", PgpMimeBuilder.randomToken());
+            p.setProperty("install.id", installId == null ? PgpMimeBuilder.randomToken() : installId);
             save();
         }
     }

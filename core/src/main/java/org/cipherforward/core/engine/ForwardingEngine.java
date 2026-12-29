@@ -36,6 +36,9 @@ public final class ForwardingEngine {
     private static final long FIRST_BACKOFF_MS = TimeUnit.SECONDS.toMillis(15);
     private static final long MAX_BACKOFF_MS = TimeUnit.MINUTES.toMillis(15);
 
+    /** Shared by all engines: several large messages at once could use up the memory of a phone. */
+    private static final ReentrantLock ONE_MESSAGE = new ReentrantLock(true);
+
     private final Settings settings;
     private final RecipientKey key;
     private final StateStore state;
@@ -266,6 +269,9 @@ public final class ForwardingEngine {
         // Checked per message because a key can expire while we are running.
         key.checkUsable(settings.requirePostQuantum);
         listener.onState(State.FORWARDING, "");
+        if (!awaitTurn()) {
+            return false;
+        }
         try {
             tooLarge(m.size);
             byte[] data = source.fetch(m.uid);
@@ -295,9 +301,26 @@ public final class ForwardingEngine {
             handleFailure(m, new ForwardException(Kind.MESSAGE, "It could not be processed ("
                 + e.getClass().getSimpleName() + ")."));
             return false;
+        } finally {
+            ONE_MESSAGE.unlock();
         }
         afterForward(m);
         return true;
+    }
+
+    /** Waits until no other engine processes a message. Returns false if this one was stopped meanwhile. */
+    private boolean awaitTurn() {
+        try {
+            while (!stopped) {
+                if (ONE_MESSAGE.tryLock(200, TimeUnit.MILLISECONDS)) {
+                    return true;
+                }
+            }
+        } catch (InterruptedException e) {
+            stopped = true;
+            Thread.currentThread().interrupt();
+        }
+        return false;
     }
 
     private void send(byte[] message) throws ForwardException {

@@ -107,6 +107,42 @@ class EndToEndTest {
         }
     }
 
+    @Test
+    void severalMailboxesAtOnceAndOneWithAWrongPassword() throws Exception {
+        int n = 4;
+        List<ForwardingEngine> engines = new java.util.ArrayList<>();
+        List<Thread> threads = new java.util.ArrayList<>();
+        List<GreenMailUser> users = new java.util.ArrayList<>();
+        StateStore first = null;
+        for (int i = 0; i < n; i++) {
+            String address = "box" + i + "@p" + i + ".example";
+            users.add(server.setUser(address, address, "pw" + i));
+            Settings s = Settings.fromProperties(settings.toProperties());
+            s.imapUser = s.fromAddress = address;
+            StateStore state = new StateStore(new File(dir, "state" + i), first == null ? null : first.installId());
+            first = first == null ? state : first;
+            engines.add(new ForwardingEngine(s, new Credentials(i == 1 ? "wrong" : "pw" + i, ""), key, state,
+                LISTENER));
+            threads.add(new Thread(engines.get(i)::run));
+        }
+        threads.forEach(Thread::start);
+        await(() -> LOG.stream().filter(l -> l.startsWith("Started watching")).count() == n - 1);
+        await(() -> LOG.stream().anyMatch(l -> l.contains("rejected")));
+        for (int k = 0; k < 3; k++) {
+            for (GreenMailUser u : users) {
+                u.deliver(new MimeMessage(null, new ByteArrayInputStream(
+                    ("From: x@y.example\r\nSubject: s" + k + "\r\n\r\nhi\r\n").getBytes(StandardCharsets.UTF_8))));
+            }
+        }
+        await(() -> LOG.stream().filter(l -> l.contains("encrypted and forwarded")).count() == 3 * (n - 1));
+        engines.forEach(ForwardingEngine::stop);
+        for (Thread t : threads) {
+            t.join(10_000);
+            assertFalse(t.isAlive());
+        }
+        assertEquals(3 * (n - 1), folder("safe@example.net").getMessageCount());
+    }
+
     MimeMessage decrypted(int index) throws Exception {
         MimeMessage outer = folder("safe@example.net").getMessages().get(index).getMimeMessage();
         MimeMultipart mp = (MimeMultipart) outer.getContent();

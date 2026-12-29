@@ -35,6 +35,9 @@ class EngineTest {
         final List<String> events = new ArrayList<>();
         long validity = 7;
         byte[] content = "Subject: s\r\n\r\nhello".getBytes();
+        /** If set, fetching reports to the first and waits for the second. */
+        java.util.concurrent.CountDownLatch fetching;
+        java.util.concurrent.CountDownLatch mayFetch;
 
         void add(long uid, long at) {
             box.put(uid, new Incoming(uid, 100, at));
@@ -44,7 +47,17 @@ class EngineTest {
         @Override public long uidValidity() { return validity; }
         @Override public long highestUid() { return box.isEmpty() ? 0 : box.lastKey(); }
         @Override public List<Incoming> newerThan(long uid) { return new ArrayList<>(box.tailMap(uid, false).values()); }
-        @Override public byte[] fetch(long uid) { fetched.add(uid); return box.containsKey(uid) ? content : null; }
+        @Override public byte[] fetch(long uid) {
+            fetched.add(uid);
+            if (fetching != null) {
+                fetching.countDown();
+                try {
+                    mayFetch.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return box.containsKey(uid) ? content : null; }
         @Override public void markRead(long uid) { }
         @Override public void move(long uid, String f) throws ForwardException {
             moved.add(uid);
@@ -208,5 +221,35 @@ class EngineTest {
         assertEquals(0, sync());
         assertTrue(fake.sent.isEmpty());
         assertEquals(2, store().lastUid());
+    }
+
+    @Test
+    void enginesTakeTurnsAndAWaitingOneCanBeStopped() throws Exception {
+        sync();
+        Fake other = new Fake();
+        StateStore otherState = new StateStore(new File(dir, "other"));
+        new ForwardingEngine(settings, key, otherState, other, other, other).syncOnce();
+        fake.add(1, 10);
+        other.add(1, 10);
+        fake.fetching = new java.util.concurrent.CountDownLatch(1);
+        fake.mayFetch = new java.util.concurrent.CountDownLatch(1);
+        ForwardingEngine first = new ForwardingEngine(settings, key, store(), fake, fake, fake);
+        ForwardingEngine second = new ForwardingEngine(settings, key, otherState, other, other, other);
+        Thread t1 = new Thread(first::run);
+        Thread t2 = new Thread(second::run);
+        t1.start();
+        fake.fetching.await();
+        t2.start();
+        t2.join(500);
+        assertTrue(t2.isAlive() && other.fetched.isEmpty());
+        second.stop();
+        t2.join(5_000);
+        assertFalse(t2.isAlive());
+        assertEquals(0, otherState.lastUid(), "still queued");
+        fake.mayFetch.countDown();
+        assertEquals(1, new ForwardingEngine(settings, key, otherState, other, other, other).syncOnce());
+        first.stop();
+        t1.join(5_000);
+        assertEquals(1, fake.sent.size());
     }
 }
