@@ -31,6 +31,7 @@ import org.cipherforward.core.engine.ForwardingEngine;
 /** Keeps a connection to each mailbox open so that mail is forwarded as soon as it arrives. */
 public final class WatchService extends Service {
     static final String CHANGED = "changed";
+    static final String RESUME = "resume";
 
     /** By mailbox id. Only used on the main thread. */
     private final Map<String, Watcher> watchers = new HashMap<>();
@@ -67,6 +68,7 @@ public final class WatchService extends Service {
     public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
         App app = App.of(this);
         String changed = intent == null ? null : intent.getStringExtra(CHANGED);
+        boolean resume = intent != null && intent.getBooleanExtra(RESUME, false);
         Set<String> wanted = new HashSet<>();
         try {
             for (Profile p : app.profiles().list()) {
@@ -84,13 +86,14 @@ public final class WatchService extends Service {
         for (String id : new ArrayList<>(watchers.keySet())) {
             Watcher w = watchers.get(id);
             // One that ended because of an error starts again if the user starts it, not if another one changes.
-            if (!wanted.contains(id) || id.equals(changed) || changed == null && !w.thread.isAlive()) {
+            if (!wanted.contains(id) || id.equals(changed) || changed == null && !w.thread.isAlive()
+                && (!resume || Schedule.canResume(w.mailbox))) {
                 w.stop();
                 watchers.remove(id);
             }
         }
         for (String id : wanted) {
-            if (!watchers.containsKey(id)) {
+            if (!watchers.containsKey(id) && (!resume || Schedule.canResume(app.mailbox(id)))) {
                 Watcher w = new Watcher(app.mailbox(id));
                 watchers.put(id, w);
                 w.thread.start();

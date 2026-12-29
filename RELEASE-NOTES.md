@@ -14,6 +14,8 @@ Two new choices in *Options*, separately for each mailbox. Both are off until yo
 - **Erase the original after forwarding.** Move it to the trash, or delete it permanently. Only mail that was forwarded after you switched this on is erased, and only once your outgoing server has accepted the encrypted copy. *Move it to the trash* is the safer choice, because a copy that gets lost on the way can then still be replaced.
 - **Keep the original subject.** The forwarded message shows the real subject, which both mail providers can then read. Everything else stays encrypted.
 
+On Android, opening the app also switches the instant mode back on if the system had ended it.
+
 After the update, your mailboxes go on forwarding as before. Setup is described in the [README](https://github.com/MrCruello/cipherforward#readme).
 
 ## Known limits

@@ -74,6 +74,7 @@ public final class MainActivity extends Screen {
         if (profiles != null) {
             app.observe(this::refresh);
             refresh();
+            Schedule.resume(this);
         }
     }
 

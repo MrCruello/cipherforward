@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.cipherforward.core.config.Profile;
 import org.cipherforward.core.config.Settings.SyncMode;
+import org.cipherforward.core.engine.EngineListener;
 
 /** Turns the stored settings into background work. */
 final class Schedule {
@@ -79,6 +80,38 @@ final class Schedule {
         }
         if (damaged != null) {
             throw damaged;
+        }
+    }
+
+    /**
+     * Continues the instant mode if Android ended the service, which it does without unrestricted battery use. Only for
+     * use while the app is visible. Mailboxes that are watched, or whose last attempt failed for good, are left alone.
+     */
+    static void resume(Context c) {
+        App app = App.of(c);
+        try {
+            for (Profile p : app.profiles().list()) {
+                if (canResume(app.mailbox(p.id())) && instant(p)) {
+                    ContextCompat.startForegroundService(c, new Intent(c, WatchService.class)
+                        .putExtra(WatchService.RESUME, true));
+                    return;
+                }
+            }
+        } catch (IOException | IllegalStateException e) {
+            // The periodic check still forwards.
+        }
+    }
+
+    /** Repeating a rejected login whenever the app is opened could lock the account; the periodic check retries it. */
+    static boolean canResume(Mailbox m) {
+        return !m.watched && m.state != EngineListener.State.ERROR;
+    }
+
+    private static boolean instant(Profile p) {
+        try {
+            return p.enabled() && p.settings().syncMode == SyncMode.INSTANT;
+        } catch (IOException e) {
+            return false; // Its row shows the problem.
         }
     }
 
