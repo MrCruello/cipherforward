@@ -241,6 +241,18 @@ class EndToEndTest {
         assertEquals(1, server.getManagers().getImapHostManager().getFolder(watched, "Forwarded").getMessageCount());
     }
 
+    @Test
+    void showsTheSenderButSendsFromTheOwnAddress() throws Exception {
+        settings.showSender = true;
+        engine("pw").syncOnce();
+        deliver("From: Anna Smith <anna@example.com>\r\nSubject: s\r\n\r\nx");
+        assertEquals(1, engine("pw").syncOnce());
+        MimeMessage m = folder("safe@example.net").getMessages().get(0).getMimeMessage();
+        assertEquals("\"Anna Smith (anna@example.com)\" <" + settings.fromAddress + ">", m.getHeader("From", null));
+        assertEquals("<anna@example.com>", m.getHeader("Reply-To", null));
+        assertEquals("<" + settings.fromAddress + ">", m.getHeader("Return-Path", null), "bounces come to the user");
+    }
+
     private MailFolder create(String name) throws Exception {
         return server.getManagers().getImapHostManager().createMailbox(watched, name);
     }

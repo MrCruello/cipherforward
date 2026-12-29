@@ -37,9 +37,12 @@
     <string name="l_imap_folder">Folder to watch</string>
     <string name="h_msg">Forwarded message</string>
     <string name="l_subject">Visible subject</string>
-    <string name="subject_note">The real sender and subject are only visible after decryption.</string>
+    <string name="subject_note">The real subject is only visible after decryption.</string>
     <string name="s_keep_subject">Keep the original subject (not encrypted)</string>
-    <string name="subject_note_kept">Both mail providers can read the subject. The rest stays encrypted.</string>
+    <string name="subject_note_kept">Both mail providers can read the subject.</string>
+    <string name="s_show_sender">Show the original sender (not encrypted)</string>
+    <string name="sender_note">The real sender is only visible after decryption.</string>
+    <string name="sender_note_shown">Both mail providers can read who wrote to you. A reply goes to that person, who then sees your destination address. It is normally not encrypted.</string>
     <string name="l_max_mb">Largest message (MB)</string>
     <string name="s_attach">Attach the original as an unmodified .eml file</string>
     <string name="s_require_pq">Refuse to send unless the key is post-quantum</string>

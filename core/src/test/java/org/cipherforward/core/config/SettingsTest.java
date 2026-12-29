@@ -33,12 +33,14 @@ class SettingsTest {
     void settingsFromVersion21EraseNothingAndHideTheSubject() {
         Properties old = TestData.settings().toProperties();
         old.remove("forward.keep-subject");
+        old.remove("forward.show-sender");
         Settings s = Settings.fromProperties(old);
-        assertFalse(s.keepSubject || s.afterForward.erases());
+        assertFalse(s.keepSubject || s.showSender || s.afterForward.erases());
         s.keepSubject = true;
+        s.showSender = true;
         s.afterForward = Settings.AfterForward.DELETE;
         s = Settings.fromProperties(s.toProperties());
-        assertTrue(s.keepSubject && s.afterForward == Settings.AfterForward.DELETE);
+        assertTrue(s.keepSubject && s.showSender && s.afterForward == Settings.AfterForward.DELETE);
         assertTrue(s.problems().isEmpty());
         for (String trash : new String[] {"Trash", "INBOX.Trash", "[Gmail]/Bin", "Papierkorb"}) {
             s.imapFolder = trash;
@@ -51,7 +53,7 @@ class SettingsTest {
     @Test
     void typosInSecurityOptionsAreErrorsNotDefaults() {
         for (String[] kv : new String[][] {{"forward.require-post-quantum", "yes"}, {"imap.security", "none"},
-            {"imap.port", "x"}, {"forward.format", "D"}, {"forward.keep-subject", "no"},
+            {"imap.port", "x"}, {"forward.format", "D"}, {"forward.show-sender", "1"},
             {"after.action", "ERASE"}}) {
             Properties p = new Properties();
             p.setProperty(kv[0], kv[1]);

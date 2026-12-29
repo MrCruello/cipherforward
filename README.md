@@ -97,6 +97,10 @@ For several mailboxes, write one file for each and repeat `--config`. Each file 
   the size and a generic subject stay visible.
 - With *Keep the original subject*, which is off by default and set for each mailbox, the real subject is visible as
   well. Both mail providers can read it.
+- With *Show the original sender*, also off by default and set for each mailbox, the message list shows for example
+  "Anna Smith (anna@example.com)". Both mail providers can read it. The technical sender stays your own address, because
+  servers reject forged ones. A reply goes to the original sender, who then learns your destination address, and is
+  normally not encrypted. As with every email, the shown sender can be forged.
 - If the key is missing, expired, revoked or cannot encrypt, nothing is sent and the problem is shown.
 - If a key offers post-quantum encryption, only that is used. *Refuse to send unless the key is post-quantum*
   makes it mandatory.

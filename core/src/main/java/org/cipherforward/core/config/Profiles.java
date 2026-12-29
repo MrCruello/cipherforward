@@ -139,6 +139,7 @@ public final class Profiles {
         fresh.format = s.format;
         fresh.outerSubject = s.outerSubject;
         fresh.keepSubject = s.keepSubject;
+        fresh.showSender = s.showSender;
         fresh.attachOriginal = s.attachOriginal;
         fresh.requirePostQuantum = s.requirePostQuantum;
         fresh.maxMessageMb = s.maxMessageMb;

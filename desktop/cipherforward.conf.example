@@ -32,6 +32,8 @@ forward.format=C
 forward.subject=Encrypted message
 # true: show the original subject instead; mail providers can then read it
 forward.keep-subject=false
+# true: show who wrote the original, which mail providers can then read, and let replies go there
+forward.show-sender=false
 # true: attach the untouched original as an .eml file
 forward.attach-original=false
 forward.max-message-mb=25

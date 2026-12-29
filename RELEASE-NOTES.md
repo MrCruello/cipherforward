@@ -2,19 +2,14 @@ CipherForward watches one or more IMAP mailboxes and forwards new mail as PGP/MI
 
 | System | File |
 |---|---|
-| Windows 10/11 (64-bit), installer | `CipherForward-2.2.0.msi` |
+| Windows 10/11 (64-bit), installer | `CipherForward-2.3.0.msi` |
 | Windows 10/11 (64-bit), no installation | `CipherForward-windows-x64.zip` |
 | Android 8.0 or newer | `cipherforward.apk` |
 | Any system with Java 17 or newer | `cipherforward.jar` |
 
-## New in 2.2
+## New in 2.3
 
-Two new choices in *Options*, separately for each mailbox. Both are off until you switch them on:
-
-- **Erase the original after forwarding.** Move it to the trash, or delete it permanently. Only mail that was forwarded after you switched this on is erased, and only once your outgoing server has accepted the encrypted copy. *Move it to the trash* is the safer choice, because a copy that gets lost on the way can then still be replaced.
-- **Keep the original subject.** The forwarded message shows the real subject, which both mail providers can then read. Everything else stays encrypted.
-
-On Android, opening the app also switches the instant mode back on if the system had ended it.
+- **Show the original sender.** A new choice in *Options*, separately for each mailbox and off until you switch it on. The message list then shows, for example, "Anna Smith (anna@example.com)" instead of only your own address, and a reply goes to that person. Both mail providers can then read who wrote to you, and whoever you reply to sees your destination address. The text and attachments stay encrypted.
 
 After the update, your mailboxes go on forwarding as before. Setup is described in the [README](https://github.com/MrCruello/cipherforward#readme).
 

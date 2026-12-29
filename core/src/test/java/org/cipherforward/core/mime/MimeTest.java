@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 
 import jakarta.mail.BodyPart;
 import jakarta.mail.internet.ContentType;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 
@@ -189,6 +190,78 @@ class MimeTest {
         }
         RecipientKey key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
         assertEquals("Encrypted message", parse(new PgpMimeBuilder(s, key, ID).testMessage()).getSubject());
+    }
+
+    private static final String OWN = TestData.settings().fromAddress;
+
+    /** Returns what a mail program shows as sender, and where a reply goes. */
+    private static String shown(String headers) throws Exception {
+        Settings s = TestData.settings();
+        s.showSender = true;
+        byte[] outer = forward(s, new String(headers.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1)
+            + "\r\nSubject: x\r\n\r\nbody");
+        for (String line : new String(outer, StandardCharsets.US_ASCII).split("\r\n")) {
+            assertTrue(line.length() <= 998, line);
+        }
+        MimeMessage m = parse(outer);
+        assertNull(m.getHeader("Bcc"));
+        assertEquals("Encrypted message", m.getSubject());
+        assertEquals(1, m.getFrom().length);
+        assertEquals(1, m.getHeader("From").length);
+        assertEquals(1, m.getReplyTo().length);
+        InternetAddress from = (InternetAddress) m.getFrom()[0];
+        assertEquals(OWN, from.getAddress(), "servers insist on the own address");
+        return from.getPersonal() + " > " + ((InternetAddress) m.getReplyTo()[0]).getAddress();
+    }
+
+    @Test
+    void theSenderIsVisibleOnlyOnRequest() throws Exception {
+        MimeMessage hidden = parse(forward(TestData.settings(), ORIGINAL));
+        assertEquals("<" + OWN + ">", hidden.getHeader("From", null));
+        assertNull(hidden.getHeader("Reply-To"));
+
+        assertEquals("Anna Smith (anna@example.com) > anna@example.com", shown("From: Anna Smith <anna@example.com>"));
+        assertEquals("anna@example.com > anna@example.com", shown("From: anna@example.com"));
+        assertEquals("anna@example.com > anna@example.com", shown("From: \"anna@example.com\" <anna@example.com>"));
+        assertEquals("J\u00fcrgen \u20ac (j@example.com) > j@example.com", shown("From: J\u00fcrgen \u20ac <j@example.com>"));
+        assertEquals("J\u00fcrgen (j@example.com) > j@example.com",
+            shown("From: =?ISO-8859-1?Q?J=FCrgen?=\r\n <j@example.com>"));
+        assertEquals("Smith, \"A\" \\ B (a@example.com) > a@example.com",
+            shown("From: \"Smith, \\\"A\\\" \\\\ B\" <a@example.com>"));
+        assertEquals("A (a@example.com) > a@example.com", shown("From: A <a@example.com>, B <b@example.com>"));
+        assertEquals("A (a@example.com) > list@example.com", shown("Reply-To: List <list@example.com>\r\nFrom: A <a@example.com>"));
+        assertEquals("A (a@example.com) > a@example.com", shown("Reply-To: broken\r\nFrom: A <a@example.com>"));
+
+        Settings s = TestData.settings();
+        s.showSender = true;
+        String text = new String(forward(s, ORIGINAL), StandardCharsets.US_ASCII);
+        for (String secret : new String[] {"Geheim", "R2VoZWlt", "Zebra", "x.pdf"}) {
+            assertFalse(text.contains(secret), secret);
+        }
+        RecipientKey key = RecipientKey.parse(TestKeys.resource("rfc9980-A.1.2-public.asc"));
+        assertNull(parse(new PgpMimeBuilder(s, key, ID).testMessage()).getHeader("Reply-To"));
+    }
+
+    @Test
+    void unusableOrHostileSendersDoNoHarm() throws Exception {
+        for (String none : new String[] {"X-Other: 1", "From: ", "From: nobody", "From: <>", "From: a b <c d@e>",
+            "From: undisclosed-recipients:;", "From: \"open <a@b.example", "From: \u00fc@example.com",
+            "From: " + "a".repeat(300) + "@example.com"}) {
+            assertEquals("null > " + OWN, shown(none), none);
+        }
+        assertEquals("x Bcc: evil@example.org (a@example.com) > a@example.com",
+            shown("From: =?UTF-8?Q?x=0D=0ABcc:_evil@example.org?= <a@example.com>"));
+        assertEquals("anna@example.com > anna@example.com",
+            shown("From: =?UTF-8?Q?anna@example.com?= <anna@example.com>"));
+        assertEquals("a@example.com > a@example.com", shown("From: =?bogus:?Q?x?= <a@example.com>"));
+        assertEquals("bank (a@example.com) > a@example.com", shown("From: \u202ebank\u200b <a@example.com>"));
+        assertEquals("= ?UTF-8?Q?bank?= (a@example.com) > a@example.com",
+            shown("From: =?UTF-8?Q?=3D=3FUTF-8=3FQ=3Fbank=3F=3D?= <a@example.com>"));
+        for (String c : new String[] {"x", "x y ", "\ud83d\ude00", "\u00e4"}) {
+            String name = shown("From: \"" + c.repeat(500) + "\" <a@example.com>");
+            assertTrue(name.startsWith(c) && name.endsWith("... (a@example.com) > a@example.com"), name);
+            assertTrue(name.length() < 260 && !name.contains("\ufffd"), name);
+        }
     }
 
     @Test

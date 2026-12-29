@@ -48,6 +48,8 @@ public final class Settings {
     public String outerSubject = "Encrypted message";
     /** Shows the subject of the original, readable for everyone on the way, instead of {@link #outerSubject}. */
     public boolean keepSubject;
+    /** Shows who wrote the original, readable for everyone on the way, and lets replies go there. */
+    public boolean showSender;
     /** C by default, because every OpenPGP program of recent years can read it. */
     public MailFormat format = MailFormat.C;
     public boolean requirePostQuantum;
@@ -107,7 +109,15 @@ public final class Settings {
     }
 
     private static boolean checkAddress(List<String> p, String label, String address) {
-        // Strict on purpose: these values are written into message headers.
+        if (isAddress(address)) {
+            return true;
+        }
+        p.add("Enter a valid " + label + " address.");
+        return false;
+    }
+
+    /** Strict on purpose: these values are written into message headers. */
+    public static boolean isAddress(String address) {
         if (address.matches("[!-~&&[^<>\",;:()\\[\\]\\\\]]+@[A-Za-z0-9.-]+")) {
             try {
                 new InternetAddress(address, true);
@@ -116,7 +126,6 @@ public final class Settings {
                 // fall through
             }
         }
-        p.add("Enter a valid " + label + " address.");
         return false;
     }
 
@@ -169,6 +178,7 @@ public final class Settings {
         p.setProperty("forward.to", destination.trim());
         p.setProperty("forward.subject", outerSubject.trim());
         p.setProperty("forward.keep-subject", String.valueOf(keepSubject));
+        p.setProperty("forward.show-sender", String.valueOf(showSender));
         p.setProperty("forward.format", format.name());
         p.setProperty("forward.require-post-quantum", String.valueOf(requirePostQuantum));
         p.setProperty("forward.attach-original", String.valueOf(attachOriginal));
@@ -197,6 +207,7 @@ public final class Settings {
         d.destination = text(p, "forward.to", d.destination);
         d.outerSubject = text(p, "forward.subject", d.outerSubject);
         d.keepSubject = flag(p, "forward.keep-subject");
+        d.showSender = flag(p, "forward.show-sender");
         d.format = choice(p, "forward.format", d.format);
         d.requirePostQuantum = flag(p, "forward.require-post-quantum");
         d.attachOriginal = flag(p, "forward.attach-original");

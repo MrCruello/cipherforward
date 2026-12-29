@@ -94,18 +94,19 @@ public final class RawMessage {
         return values;
     }
 
+    /** Unencoded non-ASCII text is UTF-8 today (RFC 6532). */
+    static String unicode(String raw) {
+        String utf8 = new String(raw.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+        return utf8.indexOf('\uFFFD') < 0 ? utf8 : raw;
+    }
+
     /** The first value of a header as readable text on one line, or "" if it is missing. */
     public String decodedHeader(String name) {
         List<String> values = headers(name);
         if (values.isEmpty()) {
             return "";
         }
-        String text = values.get(0);
-        String utf8 = new String(text.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
-        if (utf8.indexOf('\uFFFD') < 0) {
-            // Unencoded non-ASCII text is UTF-8 today (RFC 6532).
-            text = utf8;
-        }
+        String text = unicode(values.get(0));
         try {
             text = MimeUtility.decodeText(text);
         } catch (UnsupportedEncodingException | RuntimeException e) {

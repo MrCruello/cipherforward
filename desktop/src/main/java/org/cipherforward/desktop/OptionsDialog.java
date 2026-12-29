@@ -23,8 +23,11 @@ import org.cipherforward.core.mime.MailFormat;
 
 /** Everything that has a sensible default. */
 final class OptionsDialog {
-    private static final String HIDDEN = "The real sender and subject are only visible after decryption.";
-    private static final String SHOWN = "Both mail providers can read the subject. The rest stays encrypted.";
+    private static final String SUBJECT_HIDDEN = "The real subject is only visible after decryption.";
+    private static final String SUBJECT_SHOWN = "Both mail providers can read the subject.";
+    private static final String SENDER_HIDDEN = "The real sender is only visible after decryption.";
+    private static final String SENDER_SHOWN = "<html>Both mail providers can read who wrote to you. A reply goes to that "
+        + "person,<br>who then sees your destination address. It is normally not encrypted.</html>";
 
     private static final String DELETE_QUESTION = "Delete every original permanently after it was forwarded?\n\n"
         + "The encrypted copy is then the only one. If it gets lost on the way, or if you lose your private key, the "
@@ -40,7 +43,9 @@ final class OptionsDialog {
     private final JTextField folder = new JTextField(28);
     private final JTextField subject = new JTextField(28);
     private final JCheckBox keepSubject = new JCheckBox("Keep the original subject (not encrypted)");
-    private final JLabel subjectNote = new JLabel(HIDDEN);
+    private final JLabel subjectNote = new JLabel(SUBJECT_HIDDEN);
+    private final JCheckBox showSender = new JCheckBox("Show the original sender (not encrypted)");
+    private final JLabel senderNote = new JLabel(SENDER_HIDDEN);
     private final JComboBox<MailFormat> format = new JComboBox<>(MailFormat.values());
     private final JCheckBox attach = new JCheckBox("Attach the original as an unmodified .eml file");
     private final JCheckBox requirePq = new JCheckBox("Refuse to send unless the key is post-quantum");
@@ -59,8 +64,10 @@ final class OptionsDialog {
         this.dialog = new JDialog(parent, "Options for " + profile.name(), true);
         folder.setText(settings.imapFolder);
         subject.setText(settings.outerSubject);
-        keepSubject.addItemListener(e -> showSubjectChoice());
+        keepSubject.addItemListener(e -> showChoices());
+        showSender.addItemListener(e -> showChoices());
         keepSubject.setSelected(settings.keepSubject);
+        showSender.setSelected(settings.showSender);
         format.setSelectedItem(settings.format);
         attach.setSelected(settings.attachOriginal);
         requirePq.setSelected(settings.requirePostQuantum);
@@ -75,6 +82,8 @@ final class OptionsDialog {
             .row("Visible subject", subject)
             .wide(keepSubject, 0)
             .wide(subjectNote, 0)
+            .wide(showSender, 0)
+            .wide(senderNote, 0)
             .row("Format", Ui.line(format, new JLabel("Use \"Change setup\" to find a readable one.")), format)
             .row("Largest message (MB)", Ui.line(maxMb), maxMb)
             .wide(attach, 0)
@@ -104,15 +113,20 @@ final class OptionsDialog {
         return d.saved;
     }
 
-    private void showSubjectChoice() {
+    private void showChoices() {
         subject.setEnabled(!keepSubject.isSelected());
-        subjectNote.setText(keepSubject.isSelected() ? SHOWN : HIDDEN);
+        subjectNote.setText(keepSubject.isSelected() ? SUBJECT_SHOWN : SUBJECT_HIDDEN);
+        senderNote.setText(showSender.isSelected() ? SENDER_SHOWN : SENDER_HIDDEN);
+        if (dialog.isShowing()) {
+            dialog.pack(); // the notes differ in length
+        }
     }
 
     private void save() {
         settings.imapFolder = folder.getText().trim();
         settings.outerSubject = subject.getText().trim();
         settings.keepSubject = keepSubject.isSelected();
+        settings.showSender = showSender.isSelected();
         settings.format = (MailFormat) format.getSelectedItem();
         settings.attachOriginal = attach.isSelected();
         settings.requirePostQuantum = requirePq.isSelected();

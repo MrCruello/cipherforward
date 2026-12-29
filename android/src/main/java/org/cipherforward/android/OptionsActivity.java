@@ -32,7 +32,8 @@ public final class OptionsActivity extends Screen {
         click(R.id.battery, () -> Battery.openSettings(this));
         click(R.id.cancel, this::finish);
         click(R.id.save, this::save);
-        ((CompoundButton) findViewById(R.id.keep_subject)).setOnCheckedChangeListener((b, on) -> showSubjectChoice(on));
+        ((CompoundButton) findViewById(R.id.keep_subject)).setOnCheckedChangeListener((b, on) -> showChoices());
+        ((CompoundButton) findViewById(R.id.show_sender)).setOnCheckedChangeListener((b, on) -> showChoices());
         try {
             Profile profile = profile();
             if (profile == null) {
@@ -51,12 +52,14 @@ public final class OptionsActivity extends Screen {
     @Override
     protected void onRestoreInstanceState(Bundle saved) {
         super.onRestoreInstanceState(saved);
-        showSubjectChoice(checked(R.id.keep_subject));
+        showChoices();
     }
 
-    private void showSubjectChoice(boolean keep) {
+    private void showChoices() {
+        boolean keep = checked(R.id.keep_subject);
         findViewById(R.id.subject).setEnabled(!keep);
         set(R.id.subject_note, getString(keep ? R.string.subject_note_kept : R.string.subject_note));
+        set(R.id.sender_note, getString(checked(R.id.show_sender) ? R.string.sender_note_shown : R.string.sender_note));
     }
 
     private Profile profile() throws IOException {
@@ -81,6 +84,7 @@ public final class OptionsActivity extends Screen {
         set(R.id.imap_folder, s.imapFolder);
         set(R.id.subject, s.outerSubject);
         check(R.id.keep_subject, s.keepSubject);
+        check(R.id.show_sender, s.showSender);
         set(R.id.max_mb, String.valueOf(s.maxMessageMb));
         check(R.id.attach, s.attachOriginal);
         check(R.id.require_pq, s.requirePostQuantum);
@@ -101,6 +105,7 @@ public final class OptionsActivity extends Screen {
             s.imapFolder = text(R.id.imap_folder);
             s.outerSubject = text(R.id.subject);
             s.keepSubject = checked(R.id.keep_subject);
+            s.showSender = checked(R.id.show_sender);
             s.maxMessageMb = number(R.id.max_mb);
             s.attachOriginal = checked(R.id.attach);
             s.requirePostQuantum = checked(R.id.require_pq);

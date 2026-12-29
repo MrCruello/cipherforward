@@ -7,7 +7,11 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MailDateFormat;
 import jakarta.mail.internet.MimeUtility;
 
@@ -18,7 +22,7 @@ import org.cipherforward.core.pgp.RecipientKey;
 
 /**
  * Builds the messages that are sent: RFC 3156 multipart/encrypted, always. Everything about the original message,
- * including who sent it, goes inside the encryption. Its subject does too, and is shown outside only on request.
+ * including who sent it and its subject, goes inside the encryption. Those two are shown outside only on request.
  */
 public final class PgpMimeBuilder {
     /** Lists the CipherForward installations a message has passed through, to break forwarding loops. */
@@ -27,6 +31,9 @@ public final class PgpMimeBuilder {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int MAX_TRACE = 500;
     private static final int MAX_VISIBLE_SUBJECT = 200;
+    private static final int MAX_VISIBLE_NAME = 100;
+    private static final int MAX_ADDRESS = 254;
+    private static final Pattern ONE_ADDRESS = Pattern.compile("([^<>]*)<([^<>]*)>\\s*");
 
     private final Settings settings;
     private final RecipientKey key;
@@ -41,7 +48,7 @@ public final class PgpMimeBuilder {
     /** Wraps a received message for forwarding. */
     public byte[] forward(RawMessage original) throws ForwardException {
         return envelope(settings.format, settings.keepSubject ? subject(original) : settings.outerSubject,
-            trace(original), content(original));
+            settings.showSender ? senderHeaders(original) : fromHeader(null), trace(original), content(original));
     }
 
     private static String subject(RawMessage original) {
@@ -49,9 +56,73 @@ public final class PgpMimeBuilder {
         if (s.trim().isEmpty()) {
             return "(no subject)";
         }
-        // The complete one is inside; some servers refuse messages with an extremely long header.
-        return s.codePointCount(0, s.length()) <= MAX_VISIBLE_SUBJECT ? s
-            : s.substring(0, s.offsetByCodePoints(0, MAX_VISIBLE_SUBJECT)) + "...";
+        return shortened(s, MAX_VISIBLE_SUBJECT);
+    }
+
+    /** The complete text is inside; some servers refuse messages with an extremely long header. */
+    private static String shortened(String s, int max) {
+        return s.codePointCount(0, s.length()) <= max ? s : s.substring(0, s.offsetByCodePoints(0, max)) + "...";
+    }
+
+    /** The own address, which servers insist on, with the name that mail programs show in the message list. */
+    private String fromHeader(String name) {
+        if (name == null) {
+            return "From: <" + settings.fromAddress + ">\r\n";
+        }
+        try {
+            String value = new InternetAddress(settings.fromAddress, name, "UTF-8").toString();
+            // Long encoded names are already spread over several lines.
+            return "From: " + (value.contains("\n") ? value : MimeUtility.fold(6, value)) + "\r\n";
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Shows the original's sender and directs replies there; without a usable address, nothing changes. */
+    private String senderHeaders(RawMessage original) {
+        InternetAddress sender = firstAddress(original, "From");
+        if (sender == null) {
+            return fromHeader(null);
+        }
+        // Invisible characters could disguise the address, and "=?" could make mail programs decode the name again.
+        String name = sender.getPersonal() == null ? "" : sender.getPersonal()
+            .replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]+", " ").replaceAll("\\p{Cf}", "").replace("=?", "= ?").trim();
+        String address = sender.getAddress();
+        InternetAddress reply = firstAddress(original, "Reply-To");
+        return fromHeader(name.isEmpty() || name.equalsIgnoreCase(address) ? address
+                : shortened(name, MAX_VISIBLE_NAME) + " (" + address + ")")
+            + "Reply-To: <" + (reply == null ? sender : reply).getAddress() + ">\r\n";
+    }
+
+    private static InternetAddress firstAddress(RawMessage original, String header) {
+        for (String raw : original.headers(header)) {
+            String value = RawMessage.unicode(raw);
+            try {
+                for (InternetAddress a : InternetAddress.parseHeader(value, false)) {
+                    if (usable(a.getAddress())) {
+                        return a;
+                    }
+                }
+            } catch (AddressException e) {
+                // Perhaps only the name is malformed.
+            }
+            // Some programs write characters like "@" into an encoded name, which the parser does not accept.
+            Matcher m = ONE_ADDRESS.matcher(value);
+            if (m.matches() && usable(m.group(2))) {
+                try {
+                    return new InternetAddress(m.group(2), MimeUtility.decodeText(m.group(1).trim()), "UTF-8");
+                } catch (UnsupportedEncodingException | RuntimeException e) {
+                    InternetAddress unnamed = new InternetAddress();
+                    unnamed.setAddress(m.group(2));
+                    return unnamed;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean usable(String address) {
+        return address != null && address.length() <= MAX_ADDRESS && Settings.isAddress(address);
     }
 
     /** A harmless message in the chosen format. */
@@ -69,7 +140,7 @@ public final class PgpMimeBuilder {
             + "Subject: " + encoded(subject, 9) + "\r\n"
             + "Content-Type: text/plain; charset=utf-8\r\n\r\n"
             + "You can read this, so format " + format + " works.\r\n";
-        return envelope(format, subject, installId,
+        return envelope(format, subject, fromHeader(null), installId,
             content(new RawMessage(original.getBytes(StandardCharsets.UTF_8))));
     }
 
@@ -113,14 +184,14 @@ public final class PgpMimeBuilder {
 
     // ---- Outside the encryption
 
-    private byte[] envelope(MailFormat format, String subject, String trace, byte[] content)
+    private byte[] envelope(MailFormat format, String subject, String fromHeaders, String trace, byte[] content)
         throws ForwardException {
         byte[] armored = PgpEncryptor.encrypt(key, content, settings.requirePostQuantum, format.encryption);
         String boundary = randomToken();
         String from = settings.fromAddress;
         boolean d = format.described;
         ByteArrayOutputStream out = new ByteArrayOutputStream(armored.length / 60 * 62 + 2048);
-        ascii(out, "From: <" + from + ">\r\n"
+        ascii(out, fromHeaders
             + "To: <" + settings.destination + ">\r\n"
             + "Subject: " + encoded(subject, 9) + "\r\n"
             + "Date: " + new MailDateFormat().format(new Date()) + "\r\n"

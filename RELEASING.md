@@ -48,8 +48,8 @@ Never commit the key, send it by email or paste it into a chat.
    Commit, push, and wait for the build to pass.
 2. Tag that commit with the same version and push the tag:
 
-       git tag v2.2.0
-       git push origin v2.2.0
+       git tag v2.3.0
+       git push origin v2.3.0
 
 3. If you set a reviewer, approve the waiting `release` job on the *Actions* page.
 4. Compare the certificate fingerprint in the step *Sign the Android app* with the one you wrote down.
