@@ -179,19 +179,26 @@ public final class Profiles {
             if (other.id().equals(p.id())) {
                 continue;
             }
-            if (s.imapUser.equalsIgnoreCase(o.imapUser) && s.imapHost.equalsIgnoreCase(o.imapHost)
-                && s.imapFolder.equals(o.imapFolder)) {
-                problems.add("The mailbox " + o.fromAddress + " is already in the list.");
-            }
-            if (watches(o, s.destination)) {
-                problems.add(s.destination + " is itself a watched mailbox. Its mail would be forwarded again.");
-            }
-            if (watches(s, o.destination)) {
-                problems.add("Another mailbox forwards to " + o.destination + ", so that one cannot be watched as well. "
-                    + "Its mail would be forwarded again.");
-            }
+            problems.addAll(conflicts(s, o));
         }
         return new ArrayList<>(problems);
+    }
+
+    /** Readable reasons why these mailboxes cannot be watched together; empty means they can. */
+    public static List<String> conflicts(Settings s, Settings o) {
+        List<String> problems = new ArrayList<>();
+        if (s.imapUser.equalsIgnoreCase(o.imapUser) && s.imapHost.equalsIgnoreCase(o.imapHost)
+            && s.imapFolder.equals(o.imapFolder)) {
+            problems.add("The mailbox " + o.fromAddress + " is already in the list.");
+        }
+        if (watches(o, s.destination)) {
+            problems.add(s.destination + " is itself a watched mailbox. Its mail would be forwarded again.");
+        }
+        if (watches(s, o.destination)) {
+            problems.add("Another mailbox forwards to " + o.destination + ", so that one cannot be watched as well. "
+                + "Its mail would be forwarded again.");
+        }
+        return problems;
     }
 
     private static boolean watches(Settings s, String address) {

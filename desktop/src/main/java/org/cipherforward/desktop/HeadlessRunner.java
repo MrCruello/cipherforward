@@ -11,6 +11,7 @@ import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 import org.cipherforward.core.ForwardException;
+import org.cipherforward.core.config.Profiles;
 import org.cipherforward.core.config.Settings;
 import org.cipherforward.core.engine.EngineListener;
 import org.cipherforward.core.engine.ForwardingEngine;
@@ -37,11 +38,12 @@ final class HeadlessRunner {
     /** Returns the process exit code: 0 success, 1 runtime failure, 2 wrong configuration. */
     static int run(List<File> configs, Mode mode) {
         List<ForwardingEngine> engines = new ArrayList<>();
+        List<Settings> loaded = new ArrayList<>();
         for (File config : configs) {
             String name = configs.size() == 1 ? "" : config.getName() + ": ";
             String problem;
             try {
-                engines.add(load(config, name, configs.size() > 1));
+                engines.add(load(config, name, configs.size() > 1, loaded));
                 continue;
             } catch (IOException e) {
                 problem = "Cannot read or write: " + e.getMessage();
@@ -74,7 +76,8 @@ final class HeadlessRunner {
         return result;
     }
 
-    private static ForwardingEngine load(File config, String name, boolean several)
+    /** @param loaded the settings of the mailboxes before this one, to which its own are added */
+    private static ForwardingEngine load(File config, String name, boolean several, List<Settings> loaded)
         throws IOException, ForwardException, Refused {
         File base = config.getAbsoluteFile().getParentFile();
         Properties p = new Properties();
@@ -88,6 +91,13 @@ final class HeadlessRunner {
         if (!s.problems().isEmpty()) {
             throw new Refused(String.join(System.lineSeparator(), s.problems()));
         }
+        for (Settings other : loaded) {
+            List<String> conflicts = Profiles.conflicts(s, other);
+            if (!conflicts.isEmpty()) {
+                throw new Refused(String.join(System.lineSeparator(), conflicts));
+            }
+        }
+        loaded.add(s);
         String keyFile = p.getProperty("pgp.key-file", "").trim();
         if (keyFile.isEmpty()) {
             throw new Refused("pgp.key-file is missing: the recipient's public key.");
